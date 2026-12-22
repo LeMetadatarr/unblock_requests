@@ -90,7 +90,7 @@ s = CloudflareSession(flaresolverr_url="http://localhost:8191",
 ```
 
 This setting composes with any live mode. If a live **GET** raises a network
-error, or comes back as a detected Cloudflare challenge, the session
+error, or comes back as a detected Cloudflare or Fastly challenge, the session
 transparently retries through the Wayback Machine and returns the archived
 response if one exists. An ordinary 4xx/5xx that is not a challenge is
 returned as-is, so the library never masks a real 404.

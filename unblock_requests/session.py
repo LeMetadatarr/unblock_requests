@@ -65,10 +65,12 @@ _DEFAULT_HEADERS = {
 # ---------------------------------------------------------------------------
 
 def is_challenge(text: str) -> bool:
-    """Heuristically detect a Cloudflare interstitial in a response body."""
+    """Heuristically detect a Cloudflare or Fastly interstitial in a response body."""
     head = (text or "")[:1500].lower()
     return ("just a moment" in head or "cf-mitigated" in head
-            or "challenge-platform" in head or "cf_chl_opt" in head)
+            or "challenge-platform" in head or "cf_chl_opt" in head
+            # Fastly serves its interstitial with HTTP 200 and no header of its own
+            or _page_title(text) == "client challenge")
 
 
 _BLOCK_TITLE_MARKERS = (
@@ -79,7 +81,8 @@ _BLOCK_TITLE_MARKERS = (
 
 
 def _page_title(text: str) -> str:
-    m = re.search(r"<title[^>]*>(.*?)</title>", text or "", re.IGNORECASE | re.DOTALL)
+    # stops at the next tag, so a page of unclosed titles is read in linear time
+    m = re.search(r"<title[^<>]*>([^<]*)", text or "", re.IGNORECASE)
     return (m.group(1) if m else "").strip().lower()
 
 
@@ -532,7 +535,7 @@ class CloudflareSession(requests.Session):
                     except Exception:
                         pass
                 if blocked:
-                    raise RuntimeError("Cloudflare challenge served")
+                    raise RuntimeError("bot challenge served")
             # rate-limited → optionally retry through rotating proxies (opt-in)
             if resp.status_code == 429 and self._proxy_on_429():
                 proxied = self._via_proxies(method, url, **kwargs)

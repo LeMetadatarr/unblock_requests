@@ -47,7 +47,7 @@ request through the headless-browser solve. That is correct for permanently
 walled sites, but slow where the fast `curl_cffi` path already clears the
 check. The **`flaresolverr_fallback`** option keeps the happy path on
 `curl_cffi` and escalates *only* the requests that come back blocked, meaning a
-Cloudflare challenge or an HTTP 403/503, to a one-off solve. If that also
+Cloudflare or Fastly challenge or an HTTP 403/503, to a one-off solve. If that also
 fails, it falls back to Wayback:
 
 ```bash

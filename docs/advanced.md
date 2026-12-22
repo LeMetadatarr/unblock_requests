@@ -37,7 +37,7 @@ query strings survive those modes too.
 
 ## Challenge detection and the fallback contract
 
-`is_challenge(text)` flags a body as a Cloudflare interstitial. `is_blocked(text)`
+`is_challenge(text)` flags a body as a Cloudflare or Fastly interstitial. `is_blocked(text)`
 flags a *soft* block — an access-denied / "403"-style page served with a
 normal HTTP 200, so neither `raise_for_status()` nor `is_challenge()` catch
 it — by looking for block phrases in the `<title>` or the head of a short
