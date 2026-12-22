@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.2a1](https://github.com/LeMetadatarr/unblock_requests/tree/0.4.2a1) (2026-12-22)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/0.4.1a1...0.4.2a1)
+
+**Merged pull requests:**
+
+- fix: publish author, project links, licence and readme to PyPI [\#35](https://github.com/LeMetadatarr/unblock_requests/pull/35) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.4.1a1](https://github.com/LeMetadatarr/unblock_requests/tree/0.4.1a1) (2026-12-22)
 
 [Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/0.4.0a1...0.4.1a1)
