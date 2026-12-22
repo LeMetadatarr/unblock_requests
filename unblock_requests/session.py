@@ -7,9 +7,9 @@ import os
 import re
 import socket
 import time
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import parse_qsl, unquote, urljoin, urlsplit
 from urllib.request import getproxies
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -23,6 +23,22 @@ _WAYBACK_AVAILABLE_API = "http://archive.org/wayback/available"
 _VALID_MODES = {"requests", "curl_cffi", "wayback", "flaresolverr", "browserless"}
 
 _DIRECT_MODES = {"requests", "curl_cffi"}
+
+_SECRET_PARAM = re.compile(
+    r"[\w.-]*(?:api[_-]?key|token|secret|passw(?:or)?d|passkey|signature)"
+    r"|key|pwd|sig|auth|authorization|sid|session_?id", re.IGNORECASE)
+_SECRET_HEADER = re.compile(r"auth|cookie|key|token|secret|passw|session", re.IGNORECASE)
+
+
+def _has_secret(url: str, headers: dict, names: frozenset = frozenset()) -> bool:
+    """Whether *url* or *headers* carry a credential, by userinfo or by name.
+    *names* adds lower-case parameter and header names."""
+    parts = urlsplit(url)
+    query = parse_qsl(parts.query, keep_blank_values=True) + parse_qsl(parts.fragment)
+    return (parts.username is not None
+            or any(_SECRET_PARAM.fullmatch(k) or k.lower() in names for k, _ in query)
+            or any(v is not None and (_SECRET_HEADER.search(k) or k.lower() in names)
+                   for k, v in headers.items()))
 
 _FASTLY_TITLE = "client challenge"
 # the time that the browser of FlareSolverr gets to pass a Fastly challenge
@@ -269,7 +285,10 @@ def wayback_html(url: str, *, timeout: float = 30.0,
     """Return the latest Wayback Machine snapshot of *url* as raw HTML, or
     ``None`` if the archive has no usable capture. archive.org is not
     Cloudflare-gated, so plain ``requests`` is used, or *get* (a
-    ``requests.get`` work-alike) when the caller routes the fetches itself."""
+    ``requests.get`` work-alike) when the caller routes the fetches itself.
+    A *url* or *headers* with a credential give ``None``: nothing is sent."""
+    if _has_secret(url, headers or {}):
+        return None
     headers = headers or _DEFAULT_HEADERS
     get = get or requests.get
     snap = None
@@ -363,6 +382,10 @@ class CloudflareSession(requests.Session):
                                  ``request()``. A per-request ``timeout``
                                  wins. ``send()`` and the wayback and solver
                                  fetches do not use it.
+        secret_names:            more query parameter and header names that mark
+                                 a request as carrying a credential. Such a
+                                 request is never sent to the Wayback Machine or
+                                 through rotating proxies.
     """
 
     def __init__(self, *, mode: str | None = None,
@@ -376,7 +399,8 @@ class CloudflareSession(requests.Session):
                  env_prefix: str = "UNBLOCK_REQUESTS",
                  curl_options: dict | None = None,
                  ip_family: str | None = None,
-                 timeout: float | None = None) -> None:
+                 timeout: float | None = None,
+                 secret_names: Iterable[str] = ()) -> None:
         super().__init__()
         if mode is not None and mode.lower() not in _VALID_MODES:
             raise ValueError(f"mode must be one of {sorted(_VALID_MODES)} or None, got {mode!r}")
@@ -398,6 +422,7 @@ class CloudflareSession(requests.Session):
         self.wayback_fallback = wayback_fallback
         self.flaresolverr_fallback = flaresolverr_fallback
         self.impersonate = impersonate
+        self.secret_names = frozenset(n.lower() for n in secret_names)
         self.env_prefix = env_prefix
         self.timeout = timeout
         self.headers.update(_DEFAULT_HEADERS)
@@ -472,6 +497,13 @@ class CloudflareSession(requests.Session):
         if self.ip_family:
             return False
         return bool(self._fs_url()) and self._flaresolverr_fallback_flag()
+
+    def _carries_secret(self, url: str, kwargs: dict) -> bool:
+        headers = {**self.headers, **(kwargs.get("headers") or {})}
+        # a cookie without a domain was set by the caller, not by a site
+        return bool(kwargs.get("auth") or self.auth or kwargs.get("cookies")
+                    or any(not c.domain for c in self.cookies)
+                    or _has_secret(url, headers, self.secret_names))
 
     def _proxy_on_429(self) -> bool:
         """Opt-in (env ``<PREFIX>_PROXY_ON_429``): on a rate-limit, retry through
@@ -745,7 +777,12 @@ class CloudflareSession(requests.Session):
                 "use another mode, or remove the proxy for this host (NO_PROXY, "
                 "trust_env=False or proxies)")
 
+        secret = self._carries_secret(full, kwargs)
+
         if mode == "wayback":
+            if secret:
+                raise RuntimeError("the request carries a credential, so it is not "
+                                   "sent to the Wayback Machine")
             resp = self._via_wayback(full, proxies)
             if resp is None:
                 raise RuntimeError(f"no Wayback Machine snapshot available for {full}")
@@ -783,14 +820,14 @@ class CloudflareSession(requests.Session):
                     raise RuntimeError("bot challenge served")
             # rate-limited → optionally retry through rotating proxies (opt-in)
             # a proxy of the caller is never swapped for a rotated one
-            if resp.status_code == 429 and self._proxy_on_429() \
+            if resp.status_code == 429 and not secret and self._proxy_on_429() \
                     and not self._proxy_for_either_scheme(full, proxies):
                 proxied = self._via_proxies(method, url, **kwargs)
                 if proxied is not None:
                     return proxied
             return resp
         except Exception:
-            if is_get and self._do_wayback_fallback():
+            if is_get and not secret and self._do_wayback_fallback():
                 resp = self._via_wayback(full, proxies)
                 if resp is not None:
                     return resp
