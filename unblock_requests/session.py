@@ -5,15 +5,18 @@ import ipaddress
 import os
 import re
 import socket
-from urllib.parse import urlsplit
-from typing import Any
+import time
+from urllib.parse import unquote, urljoin, urlsplit
+from urllib.request import getproxies
+from typing import Any, Callable
 
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.connection import HTTPConnection
 from requests.models import PreparedRequest, Response
 from requests.structures import CaseInsensitiveDict
-from requests.utils import get_encoding_from_headers
+from requests.utils import (get_encoding_from_headers, requote_uri, resolve_proxies,
+                            select_proxy)
 
 _WAYBACK_AVAILABLE_API = "http://archive.org/wayback/available"
 _VALID_MODES = {"requests", "curl_cffi", "wayback", "flaresolverr", "browserless"}
@@ -178,15 +181,18 @@ def _make_response(url: str, *, content: bytes, status: int = 200,
 
 
 def wayback_html(url: str, *, timeout: float = 30.0,
-                 headers: dict | None = None) -> str | None:
+                 headers: dict | None = None,
+                 get: Callable[..., Response] | None = None) -> str | None:
     """Return the latest Wayback Machine snapshot of *url* as raw HTML, or
     ``None`` if the archive has no usable capture. archive.org is not
-    Cloudflare-gated, so plain ``requests`` is used."""
+    Cloudflare-gated, so plain ``requests`` is used, or *get* (a
+    ``requests.get`` work-alike) when the caller routes the fetches itself."""
     headers = headers or _DEFAULT_HEADERS
+    get = get or requests.get
     snap = None
     for candidate in _url_variants(url):
         try:
-            meta = requests.get(_WAYBACK_AVAILABLE_API, params={"url": candidate},
+            meta = get(_WAYBACK_AVAILABLE_API, params={"url": candidate},
                                 headers=headers, timeout=timeout).json()
         except Exception:
             continue
@@ -197,11 +203,24 @@ def wayback_html(url: str, *, timeout: float = 30.0,
     if not snap:
         return None
     try:
-        r = requests.get(wayback_raw_url(snap["url"]), headers=headers, timeout=timeout)
+        r = get(wayback_raw_url(snap["url"]), headers=headers, timeout=timeout)
         r.raise_for_status()
     except Exception:
         return None
     return r.text
+
+
+def _solver_proxy(proxy: str) -> dict[str, str]:
+    """The ``proxy`` field of a FlareSolverr request. Its browser takes the
+    credentials apart from the URL, and has no ``socks5h`` scheme (its
+    ``socks5`` already resolves names at the proxy)."""
+    parts = urlsplit(proxy if "://" in proxy else f"http://{proxy}")
+    scheme = "socks5" if parts.scheme == "socks5h" else parts.scheme
+    field = {"url": f"{scheme}://{parts.netloc.rpartition('@')[2]}"}
+    if parts.username is not None:
+        field["username"] = unquote(parts.username)
+        field["password"] = unquote(parts.password or "")
+    return field
 
 
 def _flaresolverr_extract(data: dict) -> str:
@@ -421,9 +440,9 @@ class CloudflareSession(requests.Session):
     def _curl_session(self):
         if self._curl is None:
             from curl_cffi import requests as cffi  # type: ignore[import]
+            from curl_cffi.const import CurlIpResolve, CurlOpt  # type: ignore[import]
             options = dict(self.curl_options or {})
             if self.ip_family:
-                from curl_cffi.const import CurlIpResolve, CurlOpt  # type: ignore[import]
                 v4 = self.ip_family == "ipv4"
                 # Name resolution is restricted by IPRESOLVE; the local bind makes
                 # the kernel refuse any connection of the other family, whatever
@@ -433,8 +452,10 @@ class CloudflareSession(requests.Session):
                 options[CurlOpt.INTERFACE] = "host!0.0.0.0" if v4 else "host!::"
                 options[CurlOpt.PROTOCOLS_STR] = "http,https"
                 options[CurlOpt.REDIR_PROTOCOLS_STR] = "http,https"
-            self._curl = cffi.Session(impersonate=self.impersonate,
-                                      **({"curl_options": options} if options else {}))
+            # NO_PROXY is applied by the requests rules in _via_curl, so libcurl's
+            # own reading of it must not drop a proxy chosen there
+            options.setdefault(CurlOpt.NOPROXY, "")
+            self._curl = cffi.Session(impersonate=self.impersonate, curl_options=options)
             self._curl.headers.update(self.headers)
         return self._curl
 
@@ -455,12 +476,88 @@ class CloudflareSession(requests.Session):
     def _via_curl(self, method: str, url: str, **kwargs) -> Response:
         self._refuse_mapped_literal(url)
         allowed = {"params", "data", "json", "headers", "cookies", "timeout",
-                   "allow_redirects", "proxies"}
-        cr = self._curl_session().request(
-            method, url, **{k: v for k, v in kwargs.items() if k in allowed})
+                   "allow_redirects"}
+        send = {k: v for k, v in kwargs.items() if k in allowed}
+        per_request = kwargs.get("proxies") or {}
+        full = _full_url(url, send.get("params"))
+        proxies = self.merge_environment_settings(
+            full, dict(per_request), None, None, None)["proxies"]
+        configured = (any(per_request.values()) or any(self.proxies.values())
+                      or (self.trust_env and any(k != "no" for k in getproxies())))
+        if configured:
+            cr = self._follow_through_proxies(method, url, proxies, send)
+        else:
+            # an empty proxy keeps libcurl from reading the environment itself
+            cr = self._curl_request(method, url, "", **send)
         return _make_response(
             getattr(cr, "url", url), content=cr.content, status=cr.status_code,
             headers=dict(cr.headers), reason=getattr(cr, "reason", "") or "OK")
+
+    def _curl_request(self, method: str, url: str, proxy: str, **kwargs) -> Any:
+        """One curl_cffi request. An empty *proxy* means a direct connection."""
+        try:
+            return self._curl_session().request(method, url, proxies={"all": proxy}, **kwargs)
+        except Exception as error:
+            secret = proxy.split("://")[-1].rpartition("@")[0]
+            if secret:  # libcurl quotes a proxy URL that it cannot use
+                error.args = tuple(a.replace(secret, "***") if isinstance(a, str) else a
+                                   for a in error.args)
+                error.__cause__, error.__suppress_context__ = None, True
+            raise
+
+    def _follow_through_proxies(self, method: str, url: str, proxies: dict, send: dict) -> Any:
+        """Send with curl_cffi, following redirects here: libcurl keeps one proxy
+        for every hop, and requests chooses one for each hop."""
+        follow = send.pop("allow_redirects", True)
+        url = _full_url(url, send.pop("params", None))
+        # as in libcurl, one time limit covers the whole chain of redirects
+        timeout = send.pop("timeout", self._curl_session().timeout)
+        total = sum(timeout) if isinstance(timeout, tuple) else timeout
+        deadline = time.monotonic() + total if total else None
+        for hop in range(self.max_redirects + 1):
+            if hop:
+                proxies = resolve_proxies(requests.Request(url=url), proxies, self.trust_env)
+            if deadline:
+                left = deadline - time.monotonic()
+                if left < 0.001:  # libcurl reads 0 ms as "no limit"
+                    raise requests.Timeout(f"timed out after {total} s of redirects")
+                if isinstance(timeout, tuple):
+                    connect = min(timeout[0], left)
+                    send["timeout"] = (connect, left - connect)
+                else:
+                    send["timeout"] = left
+            else:
+                send["timeout"] = timeout
+            cr = self._curl_request(method, url, select_proxy(url, proxies) or "",
+                                    allow_redirects=False, **send)
+            location = cr.headers.get("location")
+            if not (follow and location and cr.status_code in (301, 302, 303, 307, 308)):
+                return cr
+            target = urljoin(url, requote_uri(location))
+            if urlsplit(target).scheme not in ("http", "https"):
+                raise requests.exceptions.InvalidSchema(f"redirect to {target} refused")
+            self._refuse_mapped_literal(target)
+            # the headers that requests does not carry over a redirect
+            drop = ["Cookie", "Proxy-Authorization"]
+            if cr.status_code not in (307, 308):
+                if (cr.status_code == 301 and method.upper() == "POST") \
+                        or (cr.status_code != 301 and method.upper() != "HEAD"):
+                    method = "GET"
+                send.pop("data", None)
+                send.pop("json", None)
+                drop += ["Content-Length", "Content-Type", "Transfer-Encoding"]
+            if self.should_strip_auth(url, target):
+                drop.append("Authorization")
+            headers = CaseInsensitiveDict(send.get("headers") or {})
+            for name in drop:
+                headers.pop(name, None)
+                if name in self._curl_session().headers:
+                    headers[name] = None  # no value: the session's header is not sent
+            if urlsplit(target).hostname != urlsplit(url).hostname:
+                send.pop("cookies", None)
+            send["headers"] = dict(headers)
+            url = target
+        raise requests.TooManyRedirects(f"Exceeded {self.max_redirects} redirects.")
 
     def _via_flaresolverr(self, url: str, proxy: str | None = None) -> Response:
         endpoint = (self._fs_url() or "http://localhost:8191").rstrip("/")
@@ -469,7 +566,7 @@ class CloudflareSession(requests.Session):
         if proxy:
             # FlareSolverr drives the headless browser through this proxy — so a
             # rotated proxy (e.g. from anon_requests) reaches the solved request.
-            payload["proxy"] = {"url": proxy}
+            payload["proxy"] = _solver_proxy(proxy)
 
         def solve(**extra: Any) -> tuple[str, list[dict]]:
             resp = requests.post(f"{endpoint}/v1", json={**payload, **extra},
@@ -502,13 +599,48 @@ class CloudflareSession(requests.Session):
         resp.raise_for_status()
         return _make_response(url, content=resp.content)
 
-    def _proxy_url(self, kwargs: dict) -> str | None:
-        """A single proxy URL from per-request ``proxies=`` or ``self.proxies``."""
-        proxies = kwargs.get("proxies") or self.proxies or {}
-        return proxies.get("https") or proxies.get("http") or next(iter(proxies.values()), None)
+    def _curl_option_proxy(self) -> str | None:
+        """The proxy the caller put in ``curl_options``; it beats every other one."""
+        if not self.curl_options:
+            return None
+        from curl_cffi.const import CurlOpt  # type: ignore[import]
+        proxy = self.curl_options.get(CurlOpt.PROXY)
+        return (proxy.decode() if isinstance(proxy, bytes) else proxy) or None
 
-    def _via_wayback(self, url: str) -> Response | None:
-        html = wayback_html(url, headers=dict(self.headers))
+    def _proxy_for(self, url: str, proxies: dict | None = None) -> str | None:
+        """The proxy for *url*: ``curl_options``, else what requests would choose
+        from the per-request *proxies*, the environment and ``self.proxies``."""
+        merged = self.merge_environment_settings(
+            url, dict(proxies or {}), None, None, None)["proxies"]
+        return self._curl_option_proxy() or select_proxy(url, merged) or None
+
+    def _proxy_for_either_scheme(self, url: str, proxies: dict | None = None) -> str | None:
+        """The one proxy for a browser, which follows a page from http to https and
+        back: the proxy for the scheme of *url*, else the one for the other scheme."""
+        scheme, _, rest = url.partition("://")
+        other = "http" if scheme.lower() == "https" else "https"
+        return self._proxy_for(url, proxies) or self._proxy_for(f"{other}://{rest}", proxies)
+
+    def send(self, request: PreparedRequest, **kwargs: Any) -> Response:
+        own = self._curl_option_proxy()
+        if own:
+            kwargs["proxies"] = {"http": own, "https": own}
+        return super().send(request, **kwargs)
+
+    def _via_wayback(self, url: str, proxies: dict | None = None) -> Response | None:
+        def get(archive_url: str, **kwargs: Any) -> Response:
+            # a proxied request stays proxied on its way to the archive, also when
+            # no proxy is set for the archive's own scheme or host
+            proxy = (self._proxy_for(archive_url, proxies)
+                     or self._proxy_for_either_scheme(url, proxies))
+            verify = self.merge_environment_settings(
+                archive_url, {}, None, None, None)["verify"]
+            with requests.Session() as session:
+                session.trust_env = False  # the proxy choice is already made
+                return session.get(archive_url, verify=verify,
+                                   proxies={"all": proxy} if proxy else None, **kwargs)
+
+        html = wayback_html(url, headers=dict(self.headers), get=get)
         if html is None:
             return None
         return _make_response(url, content=html.encode("utf-8"))
@@ -521,16 +653,25 @@ class CloudflareSession(requests.Session):
         mode = self._resolved_mode()
         full = _full_url(url, kwargs.get("params"))
         is_get = method.upper() == "GET"
+        proxies = kwargs.get("proxies")
+
+        if mode == "browserless" and is_get and self._proxy_for_either_scheme(full, proxies):
+            # its /content call has no proxy field, so the browser would go direct
+            raise requests.exceptions.ProxyError(
+                f"browserless mode cannot send {full} through the configured proxy; "
+                "use another mode, or remove the proxy for this host (NO_PROXY, "
+                "trust_env=False or proxies)")
 
         if mode == "wayback":
-            resp = self._via_wayback(full)
+            resp = self._via_wayback(full, proxies)
             if resp is None:
                 raise RuntimeError(f"no Wayback Machine snapshot available for {full}")
             return resp
 
         try:
             if mode == "flaresolverr" and is_get:
-                resp = self._via_flaresolverr(full, proxy=self._proxy_url(kwargs))
+                resp = self._via_flaresolverr(
+                    full, proxy=self._proxy_for_either_scheme(full, proxies))
             elif mode == "browserless" and is_get:
                 resp = self._via_browserless(full)
             elif mode == "curl_cffi":
@@ -549,7 +690,8 @@ class CloudflareSession(requests.Session):
                     and (blocked or (resp.status_code in (403, 503) and _html(resp))):
                 if self._do_flaresolverr_fallback():
                     try:
-                        solved = self._via_flaresolverr(full, proxy=self._proxy_url(kwargs))
+                        solved = self._via_flaresolverr(
+                            full, proxy=self._proxy_for_either_scheme(full, proxies))
                         if not is_challenge(solved.text) and not is_blocked(solved.text):
                             return solved
                     except Exception:
@@ -557,14 +699,16 @@ class CloudflareSession(requests.Session):
                 if blocked:
                     raise RuntimeError("bot challenge served")
             # rate-limited → optionally retry through rotating proxies (opt-in)
-            if resp.status_code == 429 and self._proxy_on_429():
+            # a proxy of the caller is never swapped for a rotated one
+            if resp.status_code == 429 and self._proxy_on_429() \
+                    and not self._proxy_for_either_scheme(full, proxies):
                 proxied = self._via_proxies(method, url, **kwargs)
                 if proxied is not None:
                     return proxied
             return resp
         except Exception:
             if is_get and self._do_wayback_fallback():
-                resp = self._via_wayback(full)
+                resp = self._via_wayback(full, proxies)
                 if resp is not None:
                     return resp
             raise

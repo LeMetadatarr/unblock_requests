@@ -53,7 +53,7 @@ Notes:
   Non-GET methods use the normal live path.
 - The `maxTimeout` is `flaresolverr_timeout_ms`. The HTTP call waits a bit
   longer than that.
-- Proxies are forwarded to the browser. See [composition.md](composition.md).
+- Proxies are forwarded to the browser. See [proxies.md](proxies.md).
 
 ## `browserless`: render JS/SPA pages (live)
 
@@ -66,7 +66,7 @@ r = s.get(url)        # r.text is the fully rendered page
 ```
 
 Selected automatically when `browserless_url` is set, or explicitly with
-`mode="browserless"`.
+`mode="browserless"`. A GET with a proxy raises `ProxyError` (see [proxies.md](proxies.md)).
 
 ## `wayback`: the Internet Archive (no infrastructure)
 

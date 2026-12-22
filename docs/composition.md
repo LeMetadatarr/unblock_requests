@@ -85,7 +85,8 @@ When a request comes back `429`, the session retries it through an
 returns the first non-429 response. If `anon_requests` is not installed, or
 every proxy is also limited, the session returns the original `429` unchanged,
 so enabling this can only help. Normal, non-429 traffic never touches the
-proxy pool, so there is no speed cost on the common path. The session reads
+proxy pool, so there is no speed cost on the common path. A request that already has a proxy
+is not retried this way (see [proxies.md](proxies.md)). The session reads
 `<PREFIX>_PROXY_ON_429` and `<PREFIX>_PROXY_RETRIES` from its own
 `env_prefix`, so each `clients/` scraper can be toggled independently.
 
