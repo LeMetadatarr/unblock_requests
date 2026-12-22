@@ -1,5 +1,6 @@
 """A block phrase in a normal page is not a block. No network."""
 import json
+import time
 
 import pytest
 import requests
@@ -168,3 +169,21 @@ def test_a_short_page_that_says_nothing_about_itself_counts_as_a_block(title):
 
 def test_every_block_phrase_passes_the_quick_test():
     assert all(any(h in phrase for h in _BLOCK_HINTS) for phrase in _BLOCK_TITLE_MARKERS)
+
+
+def test_an_entity_in_the_lead_does_not_empty_a_long_page():
+    lead = "Fish &amp; chips. " + "Words of the review. " * 40
+    assert len(lead) > 500
+    assert not is_blocked(_page("Access Denied | The Band", f"<p>{lead}</p>"))
+
+
+@pytest.mark.parametrize("title", ["&#65;ccess denied", "&#x41;CCESS DENIED", "&#32;Access Denied"])
+def test_a_block_title_written_in_entities_is_found(title):
+    assert is_blocked(_page(title, "<p>No.</p>"))
+
+
+def test_a_run_of_src_attributes_is_read_in_linear_time():
+    page = "<p>captcha " + "src=" * 10_000 + "</p>"
+    start = time.perf_counter()
+    assert not is_blocked(page)
+    assert time.perf_counter() - start < 1

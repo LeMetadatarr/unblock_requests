@@ -81,7 +81,8 @@ _ERROR_PAGE_MARKERS = (
 # the captcha page of DataDome or PerimeterX: it loads or holds the captcha, where a normal
 # page only names the host in a script
 _CAPTCHA_PAGE = re.compile(
-    r"""\bsrc\s*=\s*["']?[^"'\s<>]*(?:captcha-delivery\.com|captcha\.px-cdn\.net)"""
+    # the host comes before any "=" or "?" of the address; without them a run of "src=" is slow
+    r"""\bsrc\s*=\s*["']?[^"'\s<>=?]*(?:captcha-delivery\.com|captcha\.px-cdn\.net)"""
     r"""|\bid\s*=\s*["']?px-captcha""")
 # reCAPTCHA, Turnstile and hCaptcha: a wall under a block title, else a form's widget
 _CAPTCHA_WIDGETS = ("g-recaptcha", "recaptcha/api.js", "cf-turnstile",
@@ -97,8 +98,8 @@ _ALMOST_EMPTY = 500
 def _lower(text: str) -> str:
     """*text* in lower case, for substring tests. Akamai writes its reference line
     in numeric entities."""
-    lower = text.lower()
-    return html.unescape(lower) if "&#" in lower else lower
+    # unescape first: "&#65;" is a capital letter
+    return (html.unescape(text) if "&#" in text else text).lower()
 
 
 def _visible_text(text: str, limit: int) -> str:
@@ -115,12 +116,12 @@ def _visible_text(text: str, limit: int) -> str:
             elif tag == f"/{hidden}":
                 hidden = ""
         elif not hidden:
-            words = part.split()
+            words = html.unescape(part).split()
             shown.extend(words)
             size += sum(len(w) + 1 for w in words)
             if size > limit:
                 break
-    return html.unescape(" ".join(shown)[:limit]).lower()
+    return " ".join(shown)[:limit].lower()
 
 
 def _has(text: str, markers: tuple) -> bool:
@@ -150,7 +151,7 @@ def _second_sign(text: str, lower: str) -> bool:
 
 
 def _title(text: str) -> str:
-    return html.unescape(_page_title(text))
+    return html.unescape(_page_title(text)).strip().lower()
 
 
 def _challenge_words(text: str) -> bool:
