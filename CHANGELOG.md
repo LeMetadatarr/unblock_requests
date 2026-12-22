@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.2a4](https://github.com/LeMetadatarr/unblock_requests/tree/0.3.2a4) (2026-12-22)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/0.3.2a3...0.3.2a4)
+
+**Merged pull requests:**
+
+- ci: run the release-label workflow on pull\_request [\#27](https://github.com/LeMetadatarr/unblock_requests/pull/27) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.3.2a3](https://github.com/LeMetadatarr/unblock_requests/tree/0.3.2a3) (2026-12-22)
 
 [Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/0.3.2a2...0.3.2a3)
