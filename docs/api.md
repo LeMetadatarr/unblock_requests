@@ -52,16 +52,21 @@ inherited: `.headers`, `.params`, `.cookies`, `.mount`,
 ### Requests with a credential
 
 A request with a credential is not sent to the Wayback Machine and, without
-`proxy_secrets`, not through the free proxies. It has URL userinfo, `auth`, a
-cookie that the caller set, or a parameter, header or body field with a secret
-name. Names are split into words at punctuation, digits and capitals, and the
-words `key`, `token`, `secret`, `password`, `pass`, `passphrase`, `bearer`,
-`auth`, `credential`, `jwt`, `sig`, `signature`, `session`, `sid` and the like
-count.
+`proxy_secrets`, not through the free proxies. It has URL userinfo, `auth`, or a
+parameter, header or body field with a secret name. Names are split into words
+at punctuation, digits and capitals, and the words `key`, `token`, `secret`,
+`password`, `pass`, `passphrase`, `bearer`, `auth`, `credential`, `jwt`, `sig`,
+`signature`, `session`, `sid` and the like count.
+
+Cookies, auth headers and the body never go to the archive: it gets the URL,
+the user agent and the `Accept` headers. So a cookie does not stop the archive.
+It stops the free proxies when its name is one of a login, such as `sid`,
+`session`, `PHPSESSID`, `token`, `auth` or `jwt`. A consent or age cookie does
+not.
 
 The guess for a key in the path is narrow: a segment of 24 or more letters and
 digits, with no separator, with small and capital letters and digits, not only
-hex, in a URL that does not end like an image. A UUID, a hex hash, a JWT or a
+hex, in a URL that does not end like an image, and not a YouTube channel ID. A UUID, a hex hash, a JWT or a
 token with `-` or `_` is not found this way. Set `private` for each such key.
 
 The text of an exception that `request()` raises shows the URL with these values

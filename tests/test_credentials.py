@@ -1,4 +1,5 @@
 """A request that carries a credential is never sent to the Wayback Machine."""
+import io
 import traceback
 from pathlib import Path
 
@@ -42,7 +43,6 @@ def test_secret_parameter_keeps_the_original_error(sent, name):
 @pytest.mark.parametrize("kwargs", [
     {"headers": {"Authorization": f"Bearer {KEY}"}},
     {"headers": {"X-Api-Key": KEY}},
-    {"cookies": {"sid": KEY}},
     {"auth": ("user", KEY)},
 ])
 def test_credential_of_the_request(sent, kwargs):
@@ -52,8 +52,6 @@ def test_credential_of_the_request(sent, kwargs):
 
 
 @pytest.mark.parametrize("prepare", [
-    lambda s: s.headers.update({"Cookie": f"id={KEY}"}),
-    lambda s: s.cookies.set("id", KEY),
     lambda s: setattr(s, "auth", ("user", KEY)),
 ])
 def test_credential_of_the_session(sent, prepare):
@@ -180,7 +178,7 @@ SECRET_REQUESTS = [
     {"data": {"user": "u", "password": KEY}}, {"data": f"user=u&password={KEY}"},
     {"data": [("token", KEY)]}, {"json": {"login": {"apiKey": KEY}}},
     {"data": b"\x00opaque"}, {"files": {"f": b"x"}},
-    {"headers": {"Authorization": KEY}}, {"cookies": {"id": KEY}},
+    {"headers": {"Authorization": KEY}}, {"cookies": {"sid": KEY}},
     {"params": {"access_key": KEY}}, {"private": True},
 ]
 
@@ -239,3 +237,98 @@ def test_public_urls_reach_the_archive(sent):
         if not archive(sent):
             skipped.append(url)
     assert skipped == []
+
+
+class Archive:
+    """A site that refuses, and a Wayback Machine that records what it gets."""
+
+    def __init__(self, monkeypatch):
+        self.got = []
+
+        def send(adapter, request, **kwargs):
+            if "archive.org" not in request.url:
+                raise requests.ConnectionError("down")
+            self.got.append(request)
+            response = requests.Response()
+            response.status_code, response.url = 200, request.url
+            body = (b'{"archived_snapshots": {"closest": {"available": true, '
+                    b'"url": "http://web.archive.org/web/2020/https://example.org/"}}}'
+                    if "available" in request.url else b"<html>kept page</html>")
+            response.raw = io.BytesIO(body)
+            return response
+
+        monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+
+    def saw(self):
+        return "".join(f"{r.url} {dict(r.headers)} {r.body}" for r in self.got)
+
+
+@pytest.fixture
+def fake_archive(monkeypatch):
+    return Archive(monkeypatch)
+
+
+@pytest.mark.parametrize("prepare, kwargs", [
+    (lambda s: s.cookies.set("sid", KEY), {}),
+    (lambda s: s.cookies.set("sid", KEY, domain="api.example.org"), {}),
+    (lambda s: s.headers.update({"Cookie": f"sid={KEY}"}), {}),
+    (lambda s: None, {"cookies": {"sid": KEY}}),
+    (lambda s: None, {"headers": {"Cookie": f"sid={KEY}"}, "data": {"password": KEY}}),
+    (lambda s: s.headers.update({"Referer": f"https://api.example.org/?q={KEY}"}), {}),
+])
+def test_the_archive_gets_the_url_and_nothing_of_the_caller(fake_archive, prepare, kwargs):
+    s = session()
+    prepare(s)
+    assert s.get(URL, **kwargs).text == "<html>kept page</html>"
+    assert fake_archive.got and KEY not in fake_archive.saw()
+    assert all("Cookie" not in r.headers and r.body is None for r in fake_archive.got)
+
+
+YT_COOKIES = {"CONSENT": "YES+cb", "SOCS": "CAESEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg"}
+PH_COOKIES = {"accessAgeDisclaimerPH": "1", "cookiesBannerSeen": "1", "age_verified": "1"}
+CHANNEL = "https://www.youtube.com/channel/UCq6OAftTQOuUBRdtUDq5SUA"
+
+
+@pytest.mark.parametrize("url", [
+    CHANNEL, CHANNEL + "/videos", "https://www.youtube.com/playlist?list=PLzGHKb8i9vTzc",
+])
+def test_tutubo_consent_cookies_per_request(fake_archive, url):
+    session().get(url, headers={"Accept-Language": "en-US,en;q=0.9"}, cookies=YT_COOKIES,
+                  timeout=30)
+    assert fake_archive.got and "CAESEw" not in fake_archive.saw()
+
+
+@pytest.mark.parametrize("headers", [{}, {"X-Requested-With": "XMLHttpRequest"}])
+def test_pypornhub_age_cookies_on_the_session(fake_archive, headers):
+    s = session()
+    s.headers.update({"Accept-Language": "en-US,en;q=0.9", **headers})
+    s.cookies.update(PH_COOKIES)
+    s.cookies.set("KEY", "1*2:3:4:1", domain="www.example.org", path="/")
+    s.get("https://www.example.org/video/search?search=x&page=2")
+    assert fake_archive.got
+    assert not any("Cookie" in r.headers for r in fake_archive.got)
+    assert "age_verified" not in fake_archive.saw()
+
+
+@pytest.mark.parametrize("cookies", [YT_COOKIES, PH_COOKIES])
+def test_consent_and_age_cookies_use_the_free_proxies(proxied, cookies):
+    CloudflareSession(mode="requests").get(URL, cookies=cookies)
+    assert proxied
+
+
+@pytest.mark.parametrize("name", [
+    "session", "sid", "SID", "PHPSESSID", "JSESSIONID", "SAPISID", "__Secure-3PSID", "SIDCC",
+    "LOGIN_INFO", "auth_token", "jwt", "VISITOR_INFO1_LIVE",
+])
+@pytest.mark.parametrize("how", ["request", "session", "header"])
+def test_a_login_cookie_stays_off_the_free_proxies(proxied, name, how):
+    s = CloudflareSession(mode="requests")
+    kwargs = {}
+    if how == "request":
+        kwargs["cookies"] = {name: KEY}
+    elif how == "session":
+        s.cookies.set(name, KEY)
+    else:
+        kwargs["headers"] = {"Cookie": f"a=1; {name}={KEY}"}
+    s.get(URL, **kwargs)
+    assert not proxied

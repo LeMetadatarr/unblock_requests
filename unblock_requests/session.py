@@ -8,6 +8,7 @@ import os
 import re
 import socket
 import time
+from http.cookiejar import CookieJar
 from urllib.parse import parse_qsl, unquote, unquote_plus, urljoin, urlsplit
 from urllib.request import getproxies
 from typing import Any, Callable, Iterable
@@ -36,6 +37,11 @@ _WORD = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+")
 _CAPS_WORD = re.compile(r"[A-Z]+(?=[a-z])|[a-z]+|[A-Z]+")
 _TOKEN = re.compile(r"[A-Za-z0-9]{24,}={0,2}")
 _HEX = re.compile(r"[0-9A-Fa-f]+")
+_YOUTUBE_CHANNEL = re.compile(r"UC[A-Za-z0-9_-]{22}")
+# the only request headers that the archive gets
+_ARCHIVE_HEADERS = frozenset({"user-agent", "accept", "accept-encoding", "accept-language"})
+# a cookie of a login, also in run-together names such as PHPSESSID or __Secure-3PSID
+_LOGIN_COOKIE = re.compile(r"sid|sess|token|auth|jwt|login|visitor_info", re.IGNORECASE)
 # image servers put signed, random-looking parts in a path that is public
 _IMAGE = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg")
 
@@ -57,6 +63,7 @@ def _random_token(text: str) -> bool:
     letters and digits with no separator, with small and capital letters and
     digits, and not only hex."""
     return bool(_TOKEN.fullmatch(text) and not _HEX.fullmatch(text)
+                and not _YOUTUBE_CHANNEL.fullmatch(text)
                 and re.search("[a-z]", text) and re.search("[A-Z]", text)
                 and re.search("[0-9]", text))
 
@@ -77,7 +84,9 @@ def _has_secret(url: str, headers: dict, names: frozenset = frozenset()) -> bool
         if (not image and _random_token(head)) or any(is_secret_name(p.partition("=")[0], names)
                                       for p in params):
             return True
-    return any(v is not None and is_secret_name(k, names) for k, v in headers.items())
+    # a Cookie header is judged by the names of its cookies, and never goes to the archive
+    return any(v is not None and k.lower() not in ("cookie", b"cookie")
+               and is_secret_name(k, names) for k, v in headers.items())
 
 
 def _body_has_secret(data: Any, json_body: Any, files: Any, names: frozenset) -> bool:
@@ -415,9 +424,12 @@ def wayback_html(url: str, *, timeout: float = 30.0,
     ``None`` if the archive has no usable capture. archive.org is not
     Cloudflare-gated, so plain ``requests`` is used, or *get* (a
     ``requests.get`` work-alike) when the caller routes the fetches itself.
-    A *url* or *headers* with a credential give ``None``: nothing is sent."""
+    A *url* or *headers* with a credential give ``None``: nothing is sent.
+    Of *headers*, only the user agent and the ``Accept`` ones are sent."""
     if _has_secret(url, headers or {}):
         return None
+    headers = {k: v for k, v in (headers or {}).items()
+               if isinstance(k, str) and k.lower() in _ARCHIVE_HEADERS}
     headers = headers or _DEFAULT_HEADERS
     get = get or requests.get
     snap = None
@@ -639,11 +651,22 @@ class CloudflareSession(requests.Session):
         return bool(self._fs_url()) and self._flaresolverr_fallback_flag()
 
     def _carries_secret(self, url: str, kwargs: dict) -> bool:
+        """Whether the URL, the authentication or a header holds a credential.
+        Cookies do not count here: the archive never gets them."""
         headers = {**self.headers, **(kwargs.get("headers") or {})}
-        # a cookie without a domain was set by the caller, not by a site
-        return bool(kwargs.get("auth") or self.auth or kwargs.get("cookies")
-                    or any(not c.domain for c in self.cookies)
+        return bool(kwargs.get("auth") or self.auth
                     or _has_secret(_full_url(url, self.params), headers, self.secret_names))
+
+    def _carries_login_cookie(self, kwargs: dict) -> bool:
+        """Whether a cookie that goes with the request is one of a login."""
+        headers = CaseInsensitiveDict({**self.headers, **(kwargs.get("headers") or {})})
+        names = [p.partition("=")[0].strip() for p in str(headers.get("cookie") or "").split(";")]
+        given = kwargs.get("cookies") or {}
+        names += [c.name for c in given] if isinstance(given, CookieJar) else list(dict(given))
+        # a cookie without a domain was set by the caller, not by a site
+        names += [c.name for c in self.cookies if not c.domain]
+        return any(_LOGIN_COOKIE.search(n) or is_secret_name(n, self.secret_names)
+                   for n in names if n)
 
     def _proxy_on_429(self) -> bool:
         """Opt-in (env ``<PREFIX>_PROXY_ON_429``): on a rate-limit, retry through
@@ -971,9 +994,10 @@ class CloudflareSession(requests.Session):
             # rate-limited → optionally retry through rotating proxies (opt-in)
             # a proxy of the caller is never swapped for a rotated one
             if resp.status_code == 429 and self._proxy_on_429() \
-                    and (self.proxy_secrets or not (secret or _body_has_secret(
-                        kwargs.get("data"), kwargs.get("json"), kwargs.get("files"),
-                        self.secret_names))) \
+                    and (self.proxy_secrets or not (
+                        secret or self._carries_login_cookie(kwargs) or _body_has_secret(
+                            kwargs.get("data"), kwargs.get("json"), kwargs.get("files"),
+                            self.secret_names))) \
                     and not self._proxy_for_either_scheme(full, proxies):
                 proxied = self._via_proxies(method, url, **kwargs)
                 if proxied is not None:
