@@ -6,6 +6,8 @@ direct. The expected route is checked against a plain ``requests.Session``.
 import json
 import os
 import threading
+import time
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -23,6 +25,7 @@ class _Server:
     def __init__(self):
         self.hits = []
         self.routes = {}
+        self.delay = 0
         server = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -34,12 +37,15 @@ class _Server:
                 status, headers, reply = server.routes.get(
                     path.partition("?")[0], (200, {}, "ok"))
                 reply = reply.encode()
+                time.sleep(server.delay)
                 self.send_response(status)
                 for name, value in headers.items():
                     self.send_header(name, value)
                 self.send_header("Content-Length", str(len(reply)))
-                self.end_headers()
-                self.wfile.write(reply)
+                # the client of a timeout test has gone before the reply
+                with suppress(BrokenPipeError, ConnectionResetError):
+                    self.end_headers()
+                    self.wfile.write(reply)
 
             do_GET = do_POST = _serve
 
@@ -375,3 +381,67 @@ def test_rotation_never_replaces_the_callers_proxy(net, monkeypatch, proxied):
         session.proxies = {"http": net["p"].url}
     assert session.get(f"{net['origin'].url}/x", timeout=5).status_code == 429
     assert bool(rotated) is not proxied
+
+
+# -- session timeout ----------------------------------------------------------
+
+def _slow_chain(proxy, delay):
+    proxy.delay = delay
+    proxy.routes["/a"] = (302, {"Location": "/b"}, "")
+    proxy.routes["/b"] = (302, {"Location": "/c"}, "")
+
+
+@pytest.mark.parametrize("timeout", [1, (0.5, 0.5)])
+@pytest.mark.parametrize("per_request", [False, True])
+def test_timeout_caps_a_proxied_redirect_chain(net, timeout, per_request):
+    proxy = net["p"]
+    _slow_chain(proxy, 0.45)
+    session = CloudflareSession(mode="curl_cffi", timeout=None if per_request else timeout)
+    session.proxies = {"http": proxy.url}
+    kwargs = {"timeout": timeout} if per_request else {}
+    with pytest.raises(Exception, match="(?i)timed out|timeout"):
+        session.get("http://site.invalid/a", **kwargs)
+    # each hop is within the limit and their sum is not
+    assert 2 <= len(proxy.hits) <= 3
+    assert not net["origin"].hits
+
+
+@pytest.mark.parametrize("session_timeout, kwargs", [
+    (5, {}), (0.1, {"timeout": 5}), (0.1, {"timeout": None}),
+])
+def test_proxied_redirects_within_the_timeout(net, session_timeout, kwargs):
+    proxy = net["p"]
+    _slow_chain(proxy, 0.1)
+    session = CloudflareSession(mode="curl_cffi", timeout=session_timeout)
+    session.proxies = {"http": proxy.url}
+    assert session.get("http://site.invalid/a", **kwargs).text == "ok"
+    assert len(proxy.hits) == 3
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_session_timeout_applies_through_the_proxy(net, mode):
+    net["p"].delay = 0.5
+    session = CloudflareSession(mode=mode, timeout=0.1)
+    session.proxies = {"http": net["p"].url}
+    with pytest.raises(Exception, match="(?i)timed out|timeout"):
+        session.get("http://site.invalid/x")
+    assert not net["origin"].hits
+
+
+def test_wayback_keeps_its_own_timeout(net, monkeypatch):
+    origin, proxy = net["origin"], net["p"]
+    _archive(monkeypatch, origin)
+    _snapshot(proxy, origin=origin)
+    proxy.delay = 0.3
+    session = CloudflareSession(mode="wayback", timeout=0.1)
+    session.proxies = {"http": proxy.url}
+    assert session.get("http://site.invalid/").status_code == 200
+
+
+def test_flaresolverr_keeps_its_own_timeout(net, monkeypatch):
+    solver = _solver(net["origin"])
+    solver.delay = 0.3
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    session = CloudflareSession(flaresolverr_url=solver.url, timeout=0.1)
+    session.proxies = {"http": net["p"].url}
+    assert "solved" in session.get("http://site.invalid/").text

@@ -39,8 +39,8 @@ Keys can be a scheme (`http`, `https`), `all`, or a scheme and a host
 With a proxy in the session, the request or the environment, the session follows the redirects
 itself, so each hop gets its own proxy, as in `requests`. A redirect to another host does not
 get the `Authorization` header or the cookies of the request. The session refuses a redirect to
-a scheme other than `http` or `https`. The `timeout` then applies to each hop. Without a proxy,
-libcurl follows the redirects.
+a scheme other than `http` or `https`. One `timeout` covers all the hops (see
+[Timeouts](advanced.md#timeouts)). Without a proxy, libcurl follows the redirects.
 
 ### FlareSolverr
 

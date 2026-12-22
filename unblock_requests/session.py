@@ -5,6 +5,7 @@ import ipaddress
 import os
 import re
 import socket
+import time
 from urllib.parse import unquote, urljoin, urlsplit
 from urllib.request import getproxies
 from typing import Any, Callable
@@ -497,9 +498,24 @@ class CloudflareSession(requests.Session):
         for every hop, and requests chooses one for each hop."""
         follow = send.pop("allow_redirects", True)
         url = _full_url(url, send.pop("params", None))
+        # as in libcurl, one time limit covers the whole chain of redirects
+        timeout = send.pop("timeout", self._curl_session().timeout)
+        total = sum(timeout) if isinstance(timeout, tuple) else timeout
+        deadline = time.monotonic() + total if total else None
         for hop in range(self.max_redirects + 1):
             if hop:
                 proxies = resolve_proxies(requests.Request(url=url), proxies, self.trust_env)
+            if deadline:
+                left = deadline - time.monotonic()
+                if left < 0.001:  # libcurl reads 0 ms as "no limit"
+                    raise requests.Timeout(f"timed out after {total} s of redirects")
+                if isinstance(timeout, tuple):
+                    connect = min(timeout[0], left)
+                    send["timeout"] = (connect, left - connect)
+                else:
+                    send["timeout"] = left
+            else:
+                send["timeout"] = timeout
             cr = self._curl_session().request(
                 method, url, proxies={"all": select_proxy(url, proxies) or ""},
                 allow_redirects=False, **send)
