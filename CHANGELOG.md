@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.4a1](https://github.com/LeMetadatarr/unblock_requests/tree/0.4.4a1) (2026-12-22)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/0.4.3a2...0.4.4a1)
+
+**Merged pull requests:**
+
+- fix: never send a request with a credential to the Wayback Machine [\#39](https://github.com/LeMetadatarr/unblock_requests/pull/39) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.4.3a2](https://github.com/LeMetadatarr/unblock_requests/tree/0.4.3a2) (2026-12-22)
 
 [Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/0.4.3a1...0.4.3a2)
