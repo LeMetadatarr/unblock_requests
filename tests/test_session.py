@@ -394,6 +394,74 @@ def test_unclosed_titles_do_not_stall_the_check():
     assert time.perf_counter() - start < 1
 
 
+class _RedirectAdapter(requests.adapters.BaseAdapter):
+    """Answers ``/start`` with a 302 and records the timeout of each hop."""
+
+    def __init__(self):
+        super().__init__()
+        self.seen = []
+
+    def send(self, request, **kwargs):
+        self.seen.append((request.method, request.path_url, kwargs.get("timeout")))
+        moved = request.path_url == "/start"
+        r = _make_response(request.url, content=b"ok", status=302 if moved else 200,
+                           headers={"Location": "/end"} if moved else {})
+        r.request = request
+        return r
+
+    def close(self):
+        pass
+
+
+def _redirect_session(**kwargs):
+    session = CloudflareSession(mode="requests", **kwargs)
+    adapter = _RedirectAdapter()
+    session.mount("https://", adapter)
+    return session, adapter
+
+
+@pytest.mark.parametrize("method", ["get", "post"])
+def test_session_timeout_applies_to_every_hop(method):
+    session, adapter = _redirect_session(timeout=12)
+    getattr(session, method)("https://x.invalid/start")
+    assert [(path, t) for _, path, t in adapter.seen] == [("/start", 12), ("/end", 12)]
+
+
+@pytest.mark.parametrize("value", [3, None])
+def test_request_timeout_beats_session_timeout(value):
+    session, adapter = _redirect_session(timeout=12)
+    session.get("https://x.invalid/start", timeout=value)
+    assert [t for _, _, t in adapter.seen] == [value, value]
+
+
+def test_no_session_timeout_leaves_requests_unchanged():
+    session, adapter = _redirect_session()
+    session.get("https://x.invalid/start")
+    assert [t for _, _, t in adapter.seen] == [None, None]
+
+
+class _FakeCurl:
+    def __init__(self):
+        self.kwargs = []
+
+    def request(self, method, url, **kwargs):
+        self.kwargs.append(kwargs)
+        return _make_response(url, content=b"ok")
+
+
+@pytest.mark.parametrize("session_kwargs, request_kwargs, expected", [
+    ({"timeout": 12}, {}, {"timeout": 12}),
+    ({"timeout": 12}, {"timeout": 3}, {"timeout": 3}),
+    ({"timeout": 12}, {"timeout": None}, {"timeout": None}),
+    ({}, {}, {}),
+])
+def test_session_timeout_in_curl_cffi_mode(session_kwargs, request_kwargs, expected):
+    session = CloudflareSession(mode="curl_cffi", **session_kwargs)
+    session._curl = curl = _FakeCurl()
+    session.get("https://x.invalid/", **request_kwargs)
+    assert {k: v for k, v in curl.kwargs[0].items() if k == "timeout"} == expected
+
+
 class _Solver:
     """FlareSolverr at the network edge. It returns the Fastly page unless it is told to wait."""
 

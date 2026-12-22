@@ -75,9 +75,26 @@ caveats.
 
 ## Timeouts
 
-- `curl_cffi`/`requests`: pass `timeout=` per request as usual.
-- `flaresolverr`: the browser solve budget is `flaresolverr_timeout_ms`
-  (default 60000). The HTTP POST to FlareSolverr waits budget plus 30 seconds.
+`CloudflareSession(timeout=30)` sets a default for `request()` and the method
+shortcuts, such as `get()` and `post()`. It also applies to redirects.
+
+- A per-request `timeout=` wins. `timeout=None` on a request disables the
+  timeout.
+- Without a session default and a per-request value, `requests` mode has no
+  timeout, and `curl_cffi` mode uses the curl_cffi default of 30 seconds.
+- `session.send(prepared)` does not use the session default. Pass `timeout=`
+  to `send()`.
+- In `curl_cffi` mode the value caps the whole transfer, redirects included.
+  In `requests` mode it limits the connect step and each read, not the whole
+  transfer.
+
+The Wayback and solver fetches use their own timeouts, not the session
+default:
+
+- `flaresolverr` and `browserless`: the budget is `flaresolverr_timeout_ms` or
+  `browserless_timeout_ms` (default 60000). The HTTP POST to the service waits
+  for the budget plus 30 seconds. A non-GET request goes to the site directly
+  and uses the session default.
 - `wayback`: archive.org calls use a 30-second timeout.
 
 ## Driving the transports directly
