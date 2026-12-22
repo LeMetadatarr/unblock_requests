@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.3a1](https://github.com/LeMetadatarr/unblock_requests/tree/0.4.3a1) (2026-12-22)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/0.4.2a1...0.4.3a1)
+
+**Merged pull requests:**
+
+- fix: do not call a normal page a block for its title [\#34](https://github.com/LeMetadatarr/unblock_requests/pull/34) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.4.2a1](https://github.com/LeMetadatarr/unblock_requests/tree/0.4.2a1) (2026-12-22)
 
 [Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/0.4.1a1...0.4.2a1)
