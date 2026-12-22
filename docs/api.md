@@ -75,7 +75,8 @@ Always a real `requests.Response`:
   curl_cffi results are copied into a `requests.Response`: `.content`,
   `.status_code`, `.headers`, `.url`.
 - `wayback`, `flaresolverr`, and `browserless` modes return a response
-  synthesized from the fetched HTML: `status_code=200`, `.text`/`.content`
+  synthesized from the fetched HTML: `status_code=200` (FlareSolverr does not
+  report the status of the page, so a missing page also reads as 200), `.text`/`.content`
   set, and `.json()`/`.raise_for_status()` work. These modes do not support
   `stream=`, adapters, or connection pooling; see
   [advanced.md](advanced.md).
@@ -98,7 +99,7 @@ because the archive index is scheme-sensitive.
 
 ### `is_challenge(text) -> bool`
 
-A heuristic check for whether a body is a Cloudflare interstitial (looks for
+A heuristic check for whether a body is a Cloudflare or Fastly interstitial (looks for
 `"just a moment"`, `cf-mitigated`, `challenge-platform`, `cf_chl_opt`). It is
 used to trigger the optional fallback, and is exposed for your own checks.
 

@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 
+import pytest
 import requests
 
 from unblock_requests import (
@@ -350,3 +351,30 @@ def test_a_streamed_reply_in_requests_mode_is_not_read_before_the_caller_reads_i
             assert len(next(r.iter_content(1024))) == 1024
     finally:
         server.shutdown()
+
+
+# -- Fastly ---------------------------------------------------------------
+
+_FASTLY = (FIXTURES / "fastly_client_challenge.html").read_text()
+
+
+def test_fastly_page_is_a_challenge():
+    assert is_challenge(_FASTLY)
+    # the words in a title or a text of a real page are not a challenge
+    assert not is_challenge("<title>Client Challenge by The Band</title>")
+    assert not is_challenge("<title>Search</title><p>client challenge</p>")
+
+
+@pytest.mark.parametrize("fallback", [True, False])
+def test_fastly_challenge_with_http_200(monkeypatch, fallback):
+    s = CloudflareSession(mode="curl_cffi", flaresolverr_url="http://x:8191",
+                          flaresolverr_fallback=fallback, wayback_fallback=False)
+    monkeypatch.setattr(s, "_via_curl", lambda method, url, **kw: _make_response(
+        url, content=_FASTLY.encode()))
+    monkeypatch.setattr(s, "_via_flaresolverr", lambda url, proxy=None: _make_response(
+        url, content=b"<title>Search</title>solved"))
+    if fallback:
+        assert s.get("https://bandcamp.com/search").text.endswith("solved")
+    else:
+        with pytest.raises(RuntimeError, match="challenge"):
+            s.get("https://bandcamp.com/search")
