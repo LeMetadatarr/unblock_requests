@@ -125,9 +125,9 @@ def _scrub(exc: BaseException, names: frozenset, private: bool, secret: bool) ->
     clean = redact_url_secrets(text, names, private)
     if clean != text:
         exc.args = (clean,)
-        if isinstance(exc, OSError):  # it prints these instead of args
-            exc.errno = exc.strerror = None
-            del exc.filename, exc.filename2
+        if isinstance(exc, OSError) and exc.strerror is not None:
+            # it prints these instead of args
+            del exc.errno, exc.strerror, exc.filename, exc.filename2
     if secret or clean != text:  # the chained errors quote the URL too
         exc.__cause__ = exc.__context__ = None
 

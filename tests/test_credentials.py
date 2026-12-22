@@ -211,3 +211,13 @@ def test_a_secret_stays_off_the_free_proxies(proxied, kwargs):
 def test_a_plain_body_uses_the_free_proxies(proxied, kwargs):
     CloudflareSession(mode="requests").post(URL, **kwargs)
     assert proxied
+
+
+def test_a_masked_error_keeps_its_message(monkeypatch):
+    def send(self, request, **kwargs):
+        raise requests.ConnectionError(f"cannot reach {request.url}", request=request)
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    with pytest.raises(requests.ConnectionError) as info:
+        session().get(URL, params={"api_key": KEY})
+    assert str(info.value) == f"cannot reach {URL}?api_key=***"
