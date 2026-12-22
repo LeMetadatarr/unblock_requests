@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.3a2](https://github.com/LeMetadatarr/unblock_requests/tree/0.4.3a2) (2026-12-22)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/0.4.3a1...0.4.3a2)
+
+**Merged pull requests:**
+
+- perf: run the cheap block tests before reading a page [\#38](https://github.com/LeMetadatarr/unblock_requests/pull/38) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.4.3a1](https://github.com/LeMetadatarr/unblock_requests/tree/0.4.3a1) (2026-12-22)
 
 [Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/0.4.2a1...0.4.3a1)
