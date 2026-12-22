@@ -250,6 +250,9 @@ class CloudflareSession(requests.Session):
                                  ``<PREFIX>_BROWSERLESS_TIMEOUT``,
                                  ``<PREFIX>_WAYBACK_FALLBACK``,
                                  ``<PREFIX>_FLARESOLVERR_FALLBACK``.
+        timeout:                 default per-request timeout in seconds. A
+                                 per-request ``timeout`` kwarg wins. ``None``
+                                 leaves the requests default unchanged.
     """
 
     def __init__(self, *, mode: str | None = None,
@@ -262,7 +265,8 @@ class CloudflareSession(requests.Session):
                  impersonate: str = "chrome",
                  env_prefix: str = "UNBLOCK_REQUESTS",
                  curl_options: dict | None = None,
-                 ip_family: str | None = None) -> None:
+                 ip_family: str | None = None,
+                 timeout: float | None = None) -> None:
         super().__init__()
         if mode is not None and mode.lower() not in _VALID_MODES:
             raise ValueError(f"mode must be one of {sorted(_VALID_MODES)} or None, got {mode!r}")
@@ -285,6 +289,7 @@ class CloudflareSession(requests.Session):
         self.flaresolverr_fallback = flaresolverr_fallback
         self.impersonate = impersonate
         self.env_prefix = env_prefix
+        self.timeout = timeout
         self.headers.update(_DEFAULT_HEADERS)
         self._curl: Any = None
 
@@ -488,6 +493,8 @@ class CloudflareSession(requests.Session):
     # -- the one override that makes the whole Session cloudflare-aware ----
 
     def request(self, method: str, url: str, **kwargs) -> Response:  # type: ignore[override]
+        if self.timeout is not None:
+            kwargs.setdefault("timeout", self.timeout)
         mode = self._resolved_mode()
         full = _full_url(url, kwargs.get("params"))
         is_get = method.upper() == "GET"
@@ -538,3 +545,8 @@ class CloudflareSession(requests.Session):
                 if resp is not None:
                     return resp
             raise
+
+
+def make_session(*, env_prefix: str = "UNBLOCK_REQUESTS", **kwargs: Any) -> CloudflareSession:
+    """Build a session whose environment settings belong to one client."""
+    return CloudflareSession(env_prefix=env_prefix, **kwargs)

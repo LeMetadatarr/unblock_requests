@@ -31,6 +31,7 @@ from unblock_requests.session import (
     CloudflareSession,
     is_blocked,
     is_challenge,
+    make_session,
     wayback_html,
     wayback_raw_url,
 )
@@ -45,6 +46,7 @@ __all__ = [
     "__version__",
     "is_blocked",
     "is_challenge",
+    "make_session",
     "wayback_html",
     "wayback_raw_url",
 ]
