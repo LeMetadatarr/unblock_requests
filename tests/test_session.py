@@ -96,14 +96,6 @@ def test_flaresolverr_extract():
         _flaresolverr_extract({"status": "error", "message": "x"})
 
 
-def test_proxy_url_selection():
-    s = CloudflareSession()
-    assert s._proxy_url({"proxies": {"https": "socks5://1.2.3.4:1080"}}) == "socks5://1.2.3.4:1080"
-    s.proxies = {"http": "http://5.6.7.8:3128"}
-    assert s._proxy_url({}) == "http://5.6.7.8:3128"
-    assert CloudflareSession()._proxy_url({}) is None
-
-
 def test_flaresolverr_fallback_resolution(monkeypatch):
     for k in list(os.environ):
         if k.startswith("UNBLOCK_REQUESTS"):

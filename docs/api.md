@@ -83,17 +83,15 @@ Always a real `requests.Response`:
 
 ### Proxies
 
-`requests`/`curl_cffi` honor `self.proxies` and per-request `proxies=`. In
-`flaresolverr` mode, a single proxy URL, per-request `proxies=` first, then
-`self.proxies`, is forwarded to FlareSolverr's `proxy` field, so a rotated
-proxy reaches the headless browser. See [composition.md](composition.md).
+Every mode uses the per-request `proxies=`, the environment and `self.proxies`, in the order of
+`requests`. `browserless` mode refuses a GET with a proxy. See [proxies.md](proxies.md).
 
 ## Module-level helpers
 
-### `wayback_html(url, *, timeout=30.0, headers=None) -> str | None`
+### `wayback_html(url, *, timeout=30.0, headers=None, get=None) -> str | None`
 
 The latest Internet Archive snapshot of `url` as raw HTML, the unrewritten
-`id_` capture, or `None` if nothing is archived. It uses plain `requests`
+`id_` capture, or `None` if nothing is archived. It uses `get`, or plain `requests.get`,
 against archive.org, and tries scheme variants (`https`/`http`/scheme-less)
 because the archive index is scheme-sensitive.
 
@@ -130,4 +128,4 @@ from unblock_requests import (
 ```
 
 ---
-[← Advanced](advanced.md) · [Home](../README.md)
+[← Advanced](advanced.md) · [Home](../README.md) · [Proxies →](proxies.md)

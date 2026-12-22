@@ -112,6 +112,11 @@ pip install unblock_requests[stealth]   # adds curl_cffi (recommended)
 pip install unblock_requests[anon]      # adds anon_requests (proxy-on-429)
 ```
 
+## Proxies
+
+`session.proxies`, `proxies=` and the proxy environment variables apply in every mode, in the
+order of `requests`. `browserless` mode refuses a proxy. See [docs/proxies.md](docs/proxies.md).
+
 ## Related projects
 
 - [`anon_requests`](https://github.com/LeMetadatarr/anon_requests): IP
