@@ -20,6 +20,7 @@ _VALID_MODES = {"requests", "curl_cffi", "wayback", "flaresolverr", "browserless
 
 _DIRECT_MODES = {"requests", "curl_cffi"}
 
+_FASTLY_TITLE = "client challenge"
 # the time that the browser of FlareSolverr gets to pass a Fastly challenge
 _FASTLY_WAIT_SECONDS = 3
 
@@ -73,7 +74,7 @@ def is_challenge(text: str) -> bool:
     return ("just a moment" in head or "cf-mitigated" in head
             or "challenge-platform" in head or "cf_chl_opt" in head
             # Fastly serves its interstitial with HTTP 200 and no header of its own
-            or _page_title(text) == "client challenge")
+            or _page_title(text) == _FASTLY_TITLE)
 
 
 _BLOCK_TITLE_MARKERS = (
@@ -469,10 +470,10 @@ class CloudflareSession(requests.Session):
                                  timeout=timeout_ms / 1000 + 30)
             resp.raise_for_status()
             data = resp.json()
-            return _flaresolverr_extract(data), data["solution"].get("cookies") or []
+            return _flaresolverr_extract(data), (data.get("solution") or {}).get("cookies") or []
 
         html, cookies = solve()
-        if is_challenge(html):
+        if _page_title(html) == _FASTLY_TITLE:
             # FlareSolverr does not know the Fastly page and returns it before the
             # browser has passed it
             html, cookies = solve(waitInSeconds=_FASTLY_WAIT_SECONDS)

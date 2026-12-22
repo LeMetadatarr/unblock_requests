@@ -1,5 +1,6 @@
 """Offline tests for CloudflareSession (no network)."""
 import os
+import sys
 import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -438,6 +439,8 @@ def test_the_fastly_pass_is_sent_with_the_next_request(monkeypatch, mode):
         assert s.get(url).text.endswith("solved")
         assert s.get(url).text == "real page"
         assert seen == ["", "_fs_ch_cp_x=pass"] and len(solver.payloads) == 2
+        s.get(url.replace("127.0.0.1", "localhost"))
+        assert seen[2] == ""  # another site does not get the pass
 
 
 def test_a_fastly_page_that_stays_is_an_error(monkeypatch):
@@ -448,6 +451,22 @@ def test_a_fastly_page_that_stays_is_an_error(monkeypatch):
                               flaresolverr_fallback=True, wayback_fallback=False)
         with pytest.raises(RuntimeError, match="challenge"):
             s.get(url)
+
+
+def test_a_cloudflare_page_is_not_solved_twice(monkeypatch):
+    solver = _Solver()
+    monkeypatch.setattr(requests, "post", solver.post)
+    monkeypatch.setattr(sys.modules[__name__], "_FASTLY", "<title>Just a moment...</title>")
+    CloudflareSession(mode="flaresolverr", flaresolverr_url="http://x:8191").get("https://example.com/")
+    assert len(solver.payloads) == 1
+
+
+@pytest.mark.parametrize("body", [{"status": "ok"}, {"status": "ok", "solution": None}])
+def test_a_solver_reply_without_a_solution_is_an_empty_page(monkeypatch, body):
+    monkeypatch.setattr(requests, "post", lambda url, json, timeout: _make_response(
+        url, content=dumps(body).encode()))
+    s = CloudflareSession(mode="flaresolverr", flaresolverr_url="http://x:8191")
+    assert s.get("https://example.com/").text == ""
 
 
 @contextmanager
