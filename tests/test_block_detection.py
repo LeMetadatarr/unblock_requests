@@ -5,7 +5,7 @@ import pytest
 import requests
 
 from unblock_requests import CloudflareSession, is_blocked, is_challenge
-from unblock_requests.session import _make_response
+from unblock_requests.session import _BLOCK_HINTS, _BLOCK_TITLE_MARKERS, _make_response
 
 TITLES = [
     "Access Denied | The Band", "Just a Moment | The Band", "Attention Required | The Band",
@@ -114,8 +114,15 @@ def _html(title, body, head=""):
     _html("Please wait", '<script src="https://captcha.px-cdn.net/x/captcha.js"></script>'),
     _html("", '<iframe src="/_Incapsula_Resource?x=1">Request unsuccessful. '
           "Incapsula incident ID: 1-2</iframe>"),
+    # a branded Akamai page with metadata of the shop
+    _html("Access Denied", LONG + "<p>Reference&#32;&#35;18&#46;2d4b1002&#46;1700000000&#46;1a2b</p>", OG),
+    _html("Example Shop", "<h1>Access Denied</h1>" + LONG
+          + "<p>Reference #18.2d4b1002.1700000000.1a2b</p>", OG),
+    # markup inside the phrase
+    _html("Shop", "<h1>Access <b>Denied</b></h1>"),
 ], ids=["sucuri", "wordfence", "wordfence-403", "akamai", "recaptcha", "turnstile",
-        "datadome", "perimeterx", "perimeterx-script", "imperva"])
+        "datadome", "perimeterx", "perimeterx-script", "imperva", "akamai-og-title",
+        "akamai-og-text", "split-phrase"])
 def test_a_vendor_wall_with_status_200_is_found(page):
     assert is_blocked(page) or is_challenge(page)
 
@@ -145,6 +152,9 @@ PROTECTED = (
     # a page of script, with a block phrase inside the script
     _html("The Band", "", "<script>var e = 'Permission denied';" + "var a = 1;" * 500 + "</script>"),
     _html("The Band", "<script>/* Just a moment */" + "var a = 1;" * 500 + "</script>"),
+    _html("The Band", "<script>var captcha = '<script src=x>' + 'geo.captcha-delivery.com';</script>"),
+    _html("How we read Akamai errors",
+          "<article>" + BODY + "Reference #18.2d4b1002.1700000000.1a2b</article>"),
 ], ids=lambda page: None)
 def test_a_normal_page_of_a_protected_site_is_a_page(page):
     assert not (is_blocked(page) or is_challenge(page))
@@ -154,3 +164,7 @@ def test_a_normal_page_of_a_protected_site_is_a_page(page):
 def test_a_short_page_that_says_nothing_about_itself_counts_as_a_block(title):
     page = _html(title, "<p>A track.</p>")
     assert is_blocked(page) or is_challenge(page)
+
+
+def test_every_block_phrase_passes_the_quick_test():
+    assert all(any(h in phrase for h in _BLOCK_HINTS) for phrase in _BLOCK_TITLE_MARKERS)
