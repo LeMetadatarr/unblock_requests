@@ -100,7 +100,8 @@ because the archive index is scheme-sensitive.
 ### `is_challenge(text) -> bool`
 
 A heuristic check for whether a body is a Cloudflare or Fastly interstitial (looks for
-`"just a moment"`, `cf-mitigated`, `challenge-platform`, `cf_chl_opt`). It is
+`"just a moment"`, `cf-mitigated`, `challenge-platform`, `cf_chl_opt`, or a page title that is
+exactly `Client Challenge`). It is
 used to trigger the optional fallback, and is exposed for your own checks.
 
 ### `wayback_raw_url(snapshot_url) -> str`

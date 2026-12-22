@@ -1,5 +1,6 @@
 """Offline tests for CloudflareSession (no network)."""
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -360,6 +361,8 @@ _FASTLY = (FIXTURES / "fastly_client_challenge.html").read_text()
 
 def test_fastly_page_is_a_challenge():
     assert is_challenge(_FASTLY)
+    # a long head can come before the title
+    assert is_challenge("<meta>" * 500 + "<title>Client Challenge</title>")
     # the words in a title or a text of a real page are not a challenge
     assert not is_challenge("<title>Client Challenge by The Band</title>")
     assert not is_challenge("<title>Search</title><p>client challenge</p>")
@@ -378,3 +381,9 @@ def test_fastly_challenge_with_http_200(monkeypatch, fallback):
     else:
         with pytest.raises(RuntimeError, match="challenge"):
             s.get("https://bandcamp.com/search")
+
+
+def test_unclosed_titles_do_not_stall_the_check():
+    start = time.perf_counter()
+    assert not is_blocked("<title>" * 20_000)
+    assert time.perf_counter() - start < 1

@@ -81,7 +81,8 @@ _BLOCK_TITLE_MARKERS = (
 
 
 def _page_title(text: str) -> str:
-    m = re.search(r"<title[^>]*>(.*?)</title>", text or "", re.IGNORECASE | re.DOTALL)
+    # stops at the next tag, so a page of unclosed titles is read in linear time
+    m = re.search(r"<title[^<>]*>([^<]*)", text or "", re.IGNORECASE)
     return (m.group(1) if m else "").strip().lower()
 
 
