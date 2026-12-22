@@ -20,6 +20,10 @@ _VALID_MODES = {"requests", "curl_cffi", "wayback", "flaresolverr", "browserless
 
 _DIRECT_MODES = {"requests", "curl_cffi"}
 
+_FASTLY_TITLE = "client challenge"
+# the time that the browser of FlareSolverr gets to pass a Fastly challenge
+_FASTLY_WAIT_SECONDS = 3
+
 # A socket bound to one family's wildcard address cannot connect over the other,
 # so urllib3 skips every address of the wrong family while resolving.
 _SOURCE_ADDRESSES = {"ipv4": ("0.0.0.0", 0), "ipv6": ("::", 0)}
@@ -70,7 +74,7 @@ def is_challenge(text: str) -> bool:
     return ("just a moment" in head or "cf-mitigated" in head
             or "challenge-platform" in head or "cf_chl_opt" in head
             # Fastly serves its interstitial with HTTP 200 and no header of its own
-            or _page_title(text) == "client challenge")
+            or _page_title(text) == _FASTLY_TITLE)
 
 
 _BLOCK_TITLE_MARKERS = (
@@ -460,9 +464,24 @@ class CloudflareSession(requests.Session):
             # FlareSolverr drives the headless browser through this proxy — so a
             # rotated proxy (e.g. from anon_requests) reaches the solved request.
             payload["proxy"] = {"url": proxy}
-        resp = requests.post(f"{endpoint}/v1", json=payload, timeout=timeout_ms / 1000 + 30)
-        resp.raise_for_status()
-        html = _flaresolverr_extract(resp.json())
+
+        def solve(**extra: Any) -> tuple[str, list[dict]]:
+            resp = requests.post(f"{endpoint}/v1", json={**payload, **extra},
+                                 timeout=timeout_ms / 1000 + 30)
+            resp.raise_for_status()
+            data = resp.json()
+            return _flaresolverr_extract(data), (data.get("solution") or {}).get("cookies") or []
+
+        html, cookies = solve()
+        if _page_title(html) == _FASTLY_TITLE:
+            # FlareSolverr does not know the Fastly page and returns it before the
+            # browser has passed it
+            html, cookies = solve(waitInSeconds=_FASTLY_WAIT_SECONDS)
+        jar = self.cookies if self._curl is None else self._curl.cookies
+        for cookie in cookies:
+            # the pass is valid for each page of the site, so the next request needs no solver
+            if cookie["name"].startswith("_fs_ch_"):
+                jar.set(cookie["name"], cookie["value"], domain=cookie["domain"])
         return _make_response(url, content=html.encode("utf-8"))
 
     def _via_browserless(self, url: str) -> Response:

@@ -1,7 +1,12 @@
 """Offline tests for CloudflareSession (no network)."""
 import os
+import sys
 import time
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from json import dumps
 from pathlib import Path
+from threading import Thread
 
 import pytest
 import requests
@@ -387,3 +392,105 @@ def test_unclosed_titles_do_not_stall_the_check():
     start = time.perf_counter()
     assert not is_blocked("<title>" * 20_000)
     assert time.perf_counter() - start < 1
+
+
+class _Solver:
+    """FlareSolverr at the network edge. It returns the Fastly page unless it is told to wait."""
+
+    cookies = [{"name": "_fs_ch_cp_x", "value": "pass", "domain": "bandcamp.com"},
+               {"name": "login", "value": "other", "domain": "bandcamp.com"}]
+
+    def __init__(self, passes=True):
+        self.payloads, self.passes = [], passes
+
+    def post(self, url, json, timeout):
+        self.payloads.append(json)
+        solved = self.passes and "waitInSeconds" in json
+        body = {"status": "ok", "solution": {
+            "response": "<title>Search</title>solved" if solved else _FASTLY,
+            "cookies": self.cookies if solved else []}}
+        return _make_response(url, content=dumps(body).encode())
+
+
+def test_solver_waits_when_it_returns_the_fastly_page(monkeypatch):
+    solver = _Solver()
+    monkeypatch.setattr(requests, "post", solver.post)
+    s = CloudflareSession(mode="flaresolverr", flaresolverr_url="http://x:8191")
+    assert s.get("https://bandcamp.com/search").text.endswith("solved")
+    assert [p.get("waitInSeconds") for p in solver.payloads] == [None, 3]
+
+
+def test_a_page_that_needs_no_wait_is_solved_once(monkeypatch):
+    solver = _Solver()
+    monkeypatch.setattr(requests, "post", lambda url, json, timeout: solver.post(
+        url, {**json, "waitInSeconds": 0}, timeout))
+    s = CloudflareSession(mode="flaresolverr", flaresolverr_url="http://x:8191")
+    s.get("https://example.com/")
+    assert len(solver.payloads) == 1
+
+
+@pytest.mark.parametrize("mode", ["curl_cffi", "requests"])
+def test_the_fastly_pass_is_sent_with_the_next_request(monkeypatch, mode):
+    with _site() as (url, seen):
+        solver = _Solver()
+        solver.cookies = [{**c, "domain": "127.0.0.1"} for c in _Solver.cookies]
+        monkeypatch.setattr(requests, "post", solver.post)
+        s = CloudflareSession(mode=mode, flaresolverr_url="http://x:8191", flaresolverr_fallback=True)
+        assert s.get(url).text.endswith("solved")
+        assert s.get(url).text == "real page"
+        assert seen == ["", "_fs_ch_cp_x=pass"] and len(solver.payloads) == 2
+        s.get(url.replace("127.0.0.1", "localhost"))
+        assert seen[2] == ""  # another site does not get the pass
+
+
+def test_a_fastly_page_that_stays_is_an_error(monkeypatch):
+    solver = _Solver(passes=False)
+    monkeypatch.setattr(requests, "post", solver.post)
+    with _site() as (url, _):
+        s = CloudflareSession(mode="curl_cffi", flaresolverr_url="http://x:8191",
+                              flaresolverr_fallback=True, wayback_fallback=False)
+        with pytest.raises(RuntimeError, match="challenge"):
+            s.get(url)
+
+
+def test_a_cloudflare_page_is_not_solved_twice(monkeypatch):
+    solver = _Solver()
+    monkeypatch.setattr(requests, "post", solver.post)
+    monkeypatch.setattr(sys.modules[__name__], "_FASTLY", "<title>Just a moment...</title>")
+    CloudflareSession(mode="flaresolverr", flaresolverr_url="http://x:8191").get("https://example.com/")
+    assert len(solver.payloads) == 1
+
+
+@pytest.mark.parametrize("body", [{"status": "ok"}, {"status": "ok", "solution": None}])
+def test_a_solver_reply_without_a_solution_is_an_empty_page(monkeypatch, body):
+    monkeypatch.setattr(requests, "post", lambda url, json, timeout: _make_response(
+        url, content=dumps(body).encode()))
+    s = CloudflareSession(mode="flaresolverr", flaresolverr_url="http://x:8191")
+    assert s.get("https://example.com/").text == ""
+
+
+@contextmanager
+def _site():
+    """A local site that shows the Fastly page until the request holds the pass."""
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.headers.get("Cookie", ""))
+            body = b"real page" if "_fs_ch_cp_x=pass" in seen[-1] else _FASTLY.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/", seen
+    finally:
+        server.shutdown()
+        server.server_close()

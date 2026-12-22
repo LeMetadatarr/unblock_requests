@@ -104,5 +104,18 @@ variables without touching code. This is useful in CI versus production:
 UNBLOCK_REQUESTS_TRANSPORT=wayback python my_scraper.py
 ```
 
+## Fastly challenges
+
+FlareSolverr does not know the Fastly page "Client Challenge" and returns it at once. The
+session then asks again and gives the browser 3 seconds to pass the check.
+
+The session keeps the pass that Fastly gives to the browser (the cookies `_fs_ch_*`), and no
+other cookie of the solver. With `flaresolverr_fallback`, the `curl_cffi` and `requests` modes
+send the pass with the next requests, which then need no solver. When the pass ends, the next
+request gets a new one. On bandcamp.com, a pass is valid for one hour and for all artist sites.
+
+The `flaresolverr` and `browserless` modes do not use the pass: each GET goes to the solver or
+the browser.
+
 ---
 [← Quickstart](quickstart.md) · [Home](../README.md) · [Composition →](composition.md)
