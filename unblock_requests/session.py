@@ -71,13 +71,50 @@ _DEFAULT_HEADERS = {
 # stateless helpers
 # ---------------------------------------------------------------------------
 
+# markup that a vendor's challenge or block page carries and a normal page does not
+_VENDOR_MARKERS = (
+    "cf_chl_opt", "/challenge-platform/h/", "cf-challenge", "cf-error-details", "cf.errors.css",
+    "cloudflare ray id", "/_fs-ch-", "errors.edgesuite.net", "px-captcha",
+    "captcha-delivery.com", "_incapsula_resource",
+)
+# a page with less visible text than this has almost no content
+_ALMOST_EMPTY = 500
+
+
+def _almost_empty(text: str) -> bool:
+    hidden, size = "", 0
+    for part in re.split(r"(<[^<>]*>)", text):
+        if part.startswith("<") and part.endswith(">"):
+            words = part[1:-1].split()
+            tag = words[0].lower().rstrip("/") if words else ""
+            if not hidden and tag in ("script", "style", "title"):
+                hidden = tag
+            elif tag == f"/{hidden}":
+                hidden = ""
+        elif not hidden:
+            size += len(" ".join(part.split()))
+    return size < _ALMOST_EMPTY
+
+
+def _second_sign(text: str) -> bool:
+    """A song or a book can have the title of a block page, so on a 200 the words
+    count only with a vendor's markup or on a page with almost no content."""
+    lower = text.lower()
+    return any(m in lower for m in _VENDOR_MARKERS) or _almost_empty(text)
+
+
+def _challenge_words(text: str) -> bool:
+    return "just a moment" in text[:1500].lower() or _page_title(text) == _FASTLY_TITLE
+
+
 def is_challenge(text: str) -> bool:
     """Heuristically detect a Cloudflare or Fastly interstitial in a response body."""
-    head = (text or "")[:1500].lower()
-    return ("just a moment" in head or "cf-mitigated" in head
-            or "challenge-platform" in head or "cf_chl_opt" in head
-            # Fastly serves its interstitial with HTTP 200 and no header of its own
-            or _page_title(text) == _FASTLY_TITLE)
+    # Cloudflare puts its "jsd" script on normal pages too
+    head = (text or "")[:1500].lower().replace("challenge-platform/scripts/jsd", "")
+    if "cf-mitigated" in head or "challenge-platform" in head or "cf_chl_opt" in head:
+        return True
+    # Fastly serves its interstitial with HTTP 200 and no header of its own
+    return _challenge_words(text or "") and _second_sign(text)
 
 
 _BLOCK_TITLE_MARKERS = (
@@ -93,18 +130,18 @@ def _page_title(text: str) -> str:
     return (m.group(1) if m else "").strip().lower()
 
 
+def _block_words(text: str) -> bool:
+    """A block phrase in the <title>, or near the start of the page."""
+    return any(m in part for part in (_page_title(text), text[:2000].lower())
+               for m in _BLOCK_TITLE_MARKERS)
+
+
 def is_blocked(text: str) -> bool:
     """Detect a soft block: an access-denied / "403"-style page served with a
     normal HTTP 200 body (so neither raise_for_status nor is_challenge catch it).
-    Conservative — matches a block phrase in the <title>, or in the head of a
-    short body, to avoid false positives on real content."""
-    if not text:
-        return False
-    title = _page_title(text)
-    if any(m in title for m in _BLOCK_TITLE_MARKERS):
-        return True
-    head = text[:2000].lower()
-    return len(text) < 4000 and any(m in head for m in _BLOCK_TITLE_MARKERS)
+    The block phrase alone is not enough: the page also needs a vendor's markup
+    or almost no content."""
+    return bool(text) and _block_words(text) and _second_sign(text)
 
 
 def _html(resp: Response) -> bool:
@@ -120,7 +157,11 @@ def _block_page(resp: Response) -> bool:
         return True
     if not _html(resp) or (resp.raw is not None and not resp._content_consumed):
         return False
-    return is_challenge(resp.text) or is_blocked(resp.text)
+    text = resp.text
+    if is_challenge(text) or is_blocked(text):
+        return True
+    # a refusing status is the second sign that the words need
+    return resp.status_code in (403, 429, 503) and (_challenge_words(text) or _block_words(text))
 
 
 def _truthy(value: str | None) -> bool:

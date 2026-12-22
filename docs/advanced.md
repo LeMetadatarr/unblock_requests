@@ -38,16 +38,26 @@ query strings survive those modes too.
 ## Challenge detection and the fallback contract
 
 `is_challenge(text)` flags a body as a Cloudflare or Fastly interstitial. `is_blocked(text)`
-flags a *soft* block — an access-denied / "403"-style page served with a
-normal HTTP 200, so neither `raise_for_status()` nor `is_challenge()` catch
-it — by looking for block phrases in the `<title>` or the head of a short
-body. On a live **GET**:
+flags a *soft* block: an access-denied or "403"-style page served with a normal HTTP 200.
 
-- A detected challenge or soft block, or a 403/503 that is one of those, is
-  treated as a failure. It triggers the FlareSolverr escalation and/or the
-  Wayback fallback if enabled, or raises `RuntimeError` otherwise.
-- An ordinary 4xx/5xx that is neither a challenge nor a soft block is
-  returned untouched. The library never masks a genuine 404.
+A song, a book or an article can have the title of a block page. So a phrase such as
+"Access Denied" or "Just a moment" counts only with a second sign:
+
+- markup that only a vendor's challenge or block page has (Cloudflare, Fastly, Akamai,
+  PerimeterX, DataDome, Imperva),
+- or a page with fewer than 500 characters of visible text,
+- or, for a reply that the session receives, status 403, 429 or 503.
+
+A `cf-mitigated: challenge` header, or Cloudflare challenge script near the start of the page,
+is enough alone. The `jsd` script that Cloudflare adds to normal pages does not count.
+FlareSolverr reports status 200 for every page, so its answer is judged by the
+content.
+
+On a live **GET**:
+
+- A detected challenge or soft block is a failure. It triggers the FlareSolverr escalation
+  and/or the Wayback fallback if enabled, and raises `RuntimeError` otherwise.
+- An ordinary 4xx/5xx that is neither is returned. The library never masks a genuine 404.
 
 Pre-check the body yourself if you need finer control:
 

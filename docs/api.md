@@ -99,10 +99,11 @@ because the archive index is scheme-sensitive.
 
 ### `is_challenge(text) -> bool`
 
-A heuristic check for whether a body is a Cloudflare or Fastly interstitial (looks for
-`"just a moment"`, `cf-mitigated`, `challenge-platform`, `cf_chl_opt`, or a page title that is
-exactly `Client Challenge`). It is
-used to trigger the optional fallback, and is exposed for your own checks.
+A heuristic check for whether a body is a Cloudflare or Fastly interstitial. `cf-mitigated`,
+`challenge-platform` or `cf_chl_opt` near the start is enough (the `jsd` script of a normal
+Cloudflare page is not). The words `"just a moment"`, or a
+page title that is exactly `Client Challenge`, need a second sign. It is used to trigger the
+optional fallback, and is exposed for your own checks.
 
 ### `wayback_raw_url(snapshot_url) -> str`
 
@@ -111,13 +112,11 @@ with no toolbar or link rewriting.
 
 ### `is_blocked(text) -> bool`
 
-A heuristic check for a *soft* block: an access-denied / "403"-style page
-served with a normal HTTP 200 (so neither `raise_for_status()` nor
-`is_challenge()` catch it). It looks for phrases such as `"access denied"`,
-`"you have been blocked"`, or `"verify you are human"` in the `<title>`, or
-in the head of a short body — conservative, to avoid false positives on real
-content. Used alongside `is_challenge()` to trigger the optional FlareSolverr
-fallback, and exposed for your own checks.
+A heuristic check for a *soft* block: an access-denied or "403"-style page served with a
+normal HTTP 200. It looks for phrases such as `"access denied"`, `"you have been blocked"` or
+`"verify you are human"` in the `<title>` or near the start of the page. A phrase counts only
+with a second sign: vendor markup, or almost no visible text. See
+[advanced.md](advanced.md#challenge-detection-and-the-fallback-contract).
 
 ## Exports
 
