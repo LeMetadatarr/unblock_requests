@@ -4,6 +4,7 @@ from __future__ import annotations
 import html
 import ipaddress
 import json
+import logging
 import os
 import re
 import socket
@@ -40,10 +41,15 @@ _HEX = re.compile(r"[0-9A-Fa-f]+")
 _YOUTUBE_CHANNEL = re.compile(r"UC[A-Za-z0-9_-]{22}")
 # the only request headers that the archive gets
 _ARCHIVE_HEADERS = frozenset({"user-agent", "accept", "accept-encoding", "accept-language"})
-# a cookie of a login, also in run-together names such as PHPSESSID or __Secure-3PSID
-_LOGIN_COOKIE = re.compile(r"sid|sess|token|auth|jwt|login|visitor_info", re.IGNORECASE)
+# The only cookies that may go through the free proxies: consent and age answers.
+# A list of secret names can never be complete, so every other cookie is secret.
+_PUBLIC_COOKIES = frozenset("""consent socs cookieconsent cookieconsent_status cookie_consent
+cookies_accepted cookiesbannerseen optanonconsent optanonalertboxclosed euconsent-v2 gdpr
+gdpr_consent age_verified age_gate over18 accessagedisclaimerph
+accessagedisclaimeruk""".split())
 # image servers put signed, random-looking parts in a path that is public
 _IMAGE = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg")
+LOG = logging.getLogger("unblock_requests")
 
 
 def is_secret_name(name: str | bytes, extra: frozenset = frozenset()) -> bool:
@@ -657,16 +663,42 @@ class CloudflareSession(requests.Session):
         return bool(kwargs.get("auth") or self.auth
                     or _has_secret(_full_url(url, self.params), headers, self.secret_names))
 
-    def _carries_login_cookie(self, kwargs: dict) -> bool:
-        """Whether a cookie that goes with the request is one of a login."""
-        headers = CaseInsensitiveDict({**self.headers, **(kwargs.get("headers") or {})})
-        names = [p.partition("=")[0].strip() for p in str(headers.get("cookie") or "").split(";")]
+    def _private_cookie(self, kwargs: dict) -> str | None:
+        """The name of a cookie of this session or request that is not a consent
+        or age answer, or ``None``. A part without ``=`` has no name to show."""
+        names: list[str] = []
+        for headers in (self.headers, kwargs.get("headers") or {}):
+            for key, value in headers.items():
+                if key.lower() not in ("cookie", b"cookie") or value is None:
+                    continue
+                if isinstance(value, bytes):
+                    value = value.decode("latin-1")
+                for part in str(value).split(";"):
+                    name, equals, _ = part.strip().partition("=")
+                    if name:
+                        names.append(name.strip() if equals else "(without a name)")
         given = kwargs.get("cookies") or {}
         names += [c.name for c in given] if isinstance(given, CookieJar) else list(dict(given))
-        # a cookie without a domain was set by the caller, not by a site
-        names += [c.name for c in self.cookies if not c.domain]
-        return any(_LOGIN_COOKIE.search(n) or is_secret_name(n, self.secret_names)
-                   for n in names if n)
+        names += [c.name for c in self.cookies]
+        if self._curl is not None:  # what the site set in the curl_cffi mode
+            names += [c.name for c in self._curl.cookies.jar]
+        for name in names:
+            name = name.decode("latin-1") if isinstance(name, bytes) else name
+            if name.lower() not in _PUBLIC_COOKIES or name.lower() in self.secret_names:
+                return name
+        return None
+
+    def _may_use_free_proxies(self, secret: bool, kwargs: dict) -> bool:
+        if self.proxy_secrets:
+            return True
+        if secret or _body_has_secret(kwargs.get("data"), kwargs.get("json"),
+                                      kwargs.get("files"), self.secret_names):
+            return False
+        cookie = self._private_cookie(kwargs)
+        if cookie is not None:
+            LOG.warning("not retried through the free proxies: cookie %r is not a "
+                        "consent or age cookie (proxy_secrets=True allows it)", cookie)
+        return cookie is None
 
     def _proxy_on_429(self) -> bool:
         """Opt-in (env ``<PREFIX>_PROXY_ON_429``): on a rate-limit, retry through
@@ -994,11 +1026,8 @@ class CloudflareSession(requests.Session):
             # rate-limited → optionally retry through rotating proxies (opt-in)
             # a proxy of the caller is never swapped for a rotated one
             if resp.status_code == 429 and self._proxy_on_429() \
-                    and (self.proxy_secrets or not (
-                        secret or self._carries_login_cookie(kwargs) or _body_has_secret(
-                            kwargs.get("data"), kwargs.get("json"), kwargs.get("files"),
-                            self.secret_names))) \
-                    and not self._proxy_for_either_scheme(full, proxies):
+                    and not self._proxy_for_either_scheme(full, proxies) \
+                    and self._may_use_free_proxies(secret, kwargs):
                 proxied = self._via_proxies(method, url, **kwargs)
                 if proxied is not None:
                     return proxied

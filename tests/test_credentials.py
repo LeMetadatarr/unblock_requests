@@ -332,3 +332,73 @@ def test_a_login_cookie_stays_off_the_free_proxies(proxied, name, how):
         kwargs["headers"] = {"Cookie": f"a=1; {name}={KEY}"}
     s.get(URL, **kwargs)
     assert not proxied
+
+
+def _with_cookie(how, name):
+    s = CloudflareSession(mode="requests")
+    header = f"a_consent=1; {name}={KEY}"
+    kwargs = {}
+    if how == "request dict":
+        kwargs["cookies"] = {name: KEY}
+    elif how == "request jar":
+        kwargs["cookies"] = requests.cookies.cookiejar_from_dict({name: KEY})
+    elif how == "session jar":
+        s.cookies.set(name, KEY)
+    elif how == "set by the site":
+        s.cookies.set(name, KEY, domain="api.example.org")
+    elif how == "str header":
+        kwargs["headers"] = {"Cookie": f"CONSENT=1; {name}={KEY}"}
+    elif how == "bytes header":
+        kwargs["headers"] = {"Cookie": f"CONSENT=1; {name}={KEY}".encode()}
+    elif how == "bytes header name":
+        kwargs["headers"] = {b"Cookie": header.encode()}
+    else:
+        s.headers["cookie"] = f"{name}={KEY}".encode()
+    return s, kwargs
+
+
+HOW = ["request dict", "request jar", "session jar", "set by the site", "str header",
+       "bytes header", "bytes header name", "session header"]
+
+
+@pytest.mark.parametrize("name", [
+    "wordpress_logged_in_abc", "remember_me", "li_at", "xs", "sid", "c_user", "__cf_bm", "KEY",
+])
+@pytest.mark.parametrize("how", HOW)
+def test_an_unknown_cookie_stays_off_the_free_proxies(proxied, caplog, name, how):
+    s, kwargs = _with_cookie(how, name)
+    s.get(URL, **kwargs)
+    assert not proxied
+    assert "cookie" in caplog.text and KEY not in caplog.text
+    s, kwargs = _with_cookie(how, name)
+    s.proxy_secrets = True
+    s.get(URL, **kwargs)
+    assert proxied
+
+
+@pytest.mark.parametrize("name", [
+    "CONSENT", "SOCS", "accessAgeDisclaimerPH", "cookiesBannerSeen", "age_verified",
+    "CookieConsent", "cookieconsent_status", "OptanonConsent", "euconsent-v2", "over18",
+])
+def test_a_consent_or_age_cookie_uses_the_free_proxies(proxied, name):
+    CloudflareSession(mode="requests").get(URL, headers={"Cookie": f"{name}=1".encode()})
+    CloudflareSession(mode="requests").get(URL, cookies={name: "1"})
+    assert len(proxied) == 2
+
+
+def test_the_log_names_the_cookie(proxied, caplog):
+    CloudflareSession(mode="requests").get(URL, cookies={"li_at": KEY})
+    assert "li_at" in caplog.text and KEY not in caplog.text
+
+
+def test_a_cookie_without_a_name_is_not_logged(proxied, caplog):
+    CloudflareSession(mode="requests").get(URL, headers={"Cookie": KEY})
+    assert not proxied and KEY not in caplog.text
+
+
+def test_a_cookie_of_the_curl_session_counts(proxied, monkeypatch):
+    s = CloudflareSession(mode="requests")
+    jar = requests.cookies.cookiejar_from_dict({"li_at": KEY})
+    s._curl = type("Curl", (), {"cookies": type("Cookies", (), {"jar": jar})()})()
+    s.get(URL)
+    assert not proxied

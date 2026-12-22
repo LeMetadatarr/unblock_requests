@@ -47,7 +47,7 @@ inherited: `.headers`, `.params`, `.cookies`, `.mount`,
 | `timeout` | `None` | Default `timeout` in seconds for `request()` and the method shortcuts. A per-request `timeout` wins, and `timeout=None` on a request disables it. `session.send(prepared)` and the Wayback and solver fetches do not use it. In `curl_cffi` mode it caps the whole transfer. See [Timeouts](advanced.md#timeouts). |
 | `secret_names` | `()` | More parameter, header and body field names that hold a credential. |
 | `private` | `False` | Every request carries a credential. Also an argument of one request: `get(url, private=True)`. |
-| `proxy_secrets` | `False` | Lets a request with a credential go through the rotating free proxies of `PROXY_ON_429`. |
+| `proxy_secrets` | `False` | Lets a request with a credential or a cookie go through the rotating free proxies of `PROXY_ON_429`. |
 
 ### Requests with a credential
 
@@ -60,9 +60,14 @@ at punctuation, digits and capitals, and the words `key`, `token`, `secret`,
 
 Cookies, auth headers and the body never go to the archive: it gets the URL,
 the user agent and the `Accept` headers. So a cookie does not stop the archive.
-It stops the free proxies when its name is one of a login, such as `sid`,
-`session`, `PHPSESSID`, `token`, `auth` or `jwt`. A consent or age cookie does
-not.
+It stops the free proxies, unless it is a consent or age cookie: `CONSENT`,
+`SOCS`, `CookieConsent`, `cookieconsent_status`, `cookie_consent`,
+`cookies_accepted`, `cookiesBannerSeen`, `OptanonConsent`,
+`OptanonAlertBoxClosed`, `euconsent-v2`, `gdpr`, `gdpr_consent`, `age_verified`,
+`age_gate`, `over18`, `accessAgeDisclaimerPH` or `accessAgeDisclaimerUK`. This
+holds for the `Cookie` header, `cookies=`, the session jar and the cookies that
+a site set, such as `__cf_bm`. The log names the cookie. `proxy_secrets=True`
+allows all of them.
 
 The guess for a key in the path is narrow: a segment of 24 or more letters and
 digits, with no separator, with small and capital letters and digits, not only
