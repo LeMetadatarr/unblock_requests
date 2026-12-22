@@ -96,10 +96,10 @@ _ALMOST_EMPTY = 500
 
 
 def _lower(text: str) -> str:
-    """*text* in lower case, for substring tests. Akamai writes its reference line
-    in numeric entities."""
+    """*text* in lower case, for substring tests, with its entities read: Akamai
+    writes its reference line in them."""
     # unescape first: "&#65;" is a capital letter
-    return (html.unescape(text) if "&#" in text else text).lower()
+    return (html.unescape(text) if "&" in text else text).lower().replace("\xa0", " ")
 
 
 def _visible_text(text: str, limit: int) -> str:
@@ -151,7 +151,7 @@ def _second_sign(text: str, lower: str) -> bool:
 
 
 def _title(text: str) -> str:
-    return html.unescape(_page_title(text)).strip().lower()
+    return html.unescape(_page_title(text)).replace("\xa0", " ").strip().lower()
 
 
 def _challenge_words(text: str) -> bool:
