@@ -43,10 +43,21 @@ flags a *soft* block: an access-denied or "403"-style page served with a normal 
 A song, a book or an article can have the title of a block page. So a phrase such as
 "Access Denied" or "Just a moment" counts only with a second sign:
 
-- markup that only a vendor's challenge or block page has (Cloudflare, Fastly, Akamai,
-  PerimeterX, DataDome, Imperva),
-- or a page with fewer than 500 characters of visible text,
+- markup of a vendor's challenge or error page (Cloudflare, Fastly, Akamai, Sucuri, Wordfence,
+  Imperva),
+- the captcha page of DataDome or PerimeterX, or an Akamai `Reference #` line,
+- reCAPTCHA, Turnstile or hCaptcha under a block title (the same widget on a form is no sign),
+- a page with fewer than 500 characters of visible text,
 - or, for a reply that the session receives, status 403, 429 or 503.
+
+Only vendor error markup and the status count on a page that has `og:` or JSON-LD metadata: such
+a page is about something. The phrases are read in the title and the visible text, not in
+scripts. An Akamai reference line, and a DataDome, PerimeterX or Imperva page without visible
+text, need no phrase.
+
+Where the content cannot decide, the result is "block". A short page without metadata that has a
+block title counts as a block. So does a long page without metadata that has a block title and a
+captcha widget. A branded block page with metadata and no vendor markup is not found.
 
 A `cf-mitigated: challenge` header, or Cloudflare challenge script near the start of the page,
 is enough alone. The `jsd` script that Cloudflare adds to normal pages does not count.

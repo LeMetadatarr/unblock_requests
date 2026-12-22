@@ -112,10 +112,9 @@ with no toolbar or link rewriting.
 
 ### `is_blocked(text) -> bool`
 
-A heuristic check for a *soft* block: an access-denied or "403"-style page served with a
-normal HTTP 200. It looks for phrases such as `"access denied"`, `"you have been blocked"` or
-`"verify you are human"` in the `<title>` or near the start of the page. A phrase counts only
-with a second sign: vendor markup, or almost no visible text. See
+A heuristic check for a *soft* block: an access-denied or "403"-style page, or a captcha wall,
+served with a normal HTTP 200. A block phrase such as `"access denied"` counts only with a
+second sign. Some vendor pages have no phrase and are known by their markup. See
 [advanced.md](advanced.md#challenge-detection-and-the-fallback-contract).
 
 ## Exports
