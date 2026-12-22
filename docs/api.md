@@ -65,8 +65,10 @@ It stops the free proxies, unless it is a consent or age cookie: `CONSENT`,
 `cookies_accepted`, `cookiesBannerSeen`, `OptanonConsent`,
 `OptanonAlertBoxClosed`, `euconsent-v2`, `gdpr`, `gdpr_consent`, `age_verified`,
 `age_gate`, `over18`, `accessAgeDisclaimerPH` or `accessAgeDisclaimerUK`. This
-holds for the `Cookie` header, `cookies=`, the session jar and the cookies that
-a site set, such as `__cf_bm`. The log names the cookie. `proxy_secrets=True`
+holds for the `Cookie` header and `cookies=`. The session jar, with the cookies
+that a site set, never goes to a free proxy. A header that is not a list of
+`name=value` pairs, or a value with a comma, a space or a control character,
+also stops the proxies. The log names the cookie. `proxy_secrets=True`
 allows all of them.
 
 The guess for a key in the path is narrow: a segment of 24 or more letters and

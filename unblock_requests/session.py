@@ -49,6 +49,9 @@ gdpr_consent age_verified age_gate over18 accessagedisclaimerph
 accessagedisclaimeruk""".split())
 # image servers put signed, random-looking parts in a path that is public
 _IMAGE = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg")
+# a second cookie can hide behind a comma, a space or a control character
+_COOKIE_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+_COOKIE_VALUE = re.compile(r"[^\x00-\x20\x7f-\x9f,;]*")
 LOG = logging.getLogger("unblock_requests")
 
 
@@ -664,27 +667,34 @@ class CloudflareSession(requests.Session):
                     or _has_secret(_full_url(url, self.params), headers, self.secret_names))
 
     def _private_cookie(self, kwargs: dict) -> str | None:
-        """The name of a cookie of this session or request that is not a consent
-        or age answer, or ``None``. A part without ``=`` has no name to show."""
-        names: list[str] = []
+        """The name of a cookie that goes through a free proxy with this request
+        and is not a consent or age answer, or ``None``. A proxied request
+        takes the ``Cookie`` header and ``cookies=``, never the session jar."""
+        pairs: list[tuple[Any, ...]] = []
         for headers in (self.headers, kwargs.get("headers") or {}):
             for key, value in headers.items():
                 if key.lower() not in ("cookie", b"cookie") or value is None:
                     continue
                 if isinstance(value, bytes):
                     value = value.decode("latin-1")
-                for part in str(value).split(";"):
-                    name, equals, _ = part.strip().partition("=")
-                    if name:
-                        names.append(name.strip() if equals else "(without a name)")
+                parts = str(value).removesuffix(";").split(";")
+                for n, part in enumerate(parts):
+                    pairs.append(tuple((part[1:] if n and part[:1] == " " else part)
+                                       .partition("=")))
         given = kwargs.get("cookies") or {}
-        names += [c.name for c in given] if isinstance(given, CookieJar) else list(dict(given))
-        names += [c.name for c in self.cookies]
-        if self._curl is not None:  # what the site set in the curl_cffi mode
-            names += [c.name for c in self._curl.cookies.jar]
-        for name in names:
-            name = name.decode("latin-1") if isinstance(name, bytes) else name
-            if name.lower() not in _PUBLIC_COOKIES or name.lower() in self.secret_names:
+        items = ([(c.name, c.value) for c in given] if isinstance(given, CookieJar)
+                 else dict(given).items())
+        pairs += [(name, "=", value) for name, value in items]
+        for name, equals, value in pairs:
+            if isinstance(name, bytes):
+                name = name.decode("latin-1")
+            if isinstance(value, bytes):
+                value = value.decode("latin-1")
+            # what is no name may be a value, so it is not shown
+            if not equals or not _COOKIE_NAME.fullmatch(str(name)):
+                return "(not a name=value pair)"
+            if (name.lower() not in _PUBLIC_COOKIES or name.lower() in self.secret_names
+                    or not _COOKIE_VALUE.fullmatch(str(value))):
                 return name
         return None
 

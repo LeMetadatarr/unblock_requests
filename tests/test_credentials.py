@@ -4,6 +4,10 @@ import traceback
 from pathlib import Path
 
 import pytest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import types
+import threading
+import sys
 import requests
 
 from unblock_requests import CloudflareSession, wayback_html
@@ -320,14 +324,12 @@ def test_consent_and_age_cookies_use_the_free_proxies(proxied, cookies):
     "session", "sid", "SID", "PHPSESSID", "JSESSIONID", "SAPISID", "__Secure-3PSID", "SIDCC",
     "LOGIN_INFO", "auth_token", "jwt", "VISITOR_INFO1_LIVE",
 ])
-@pytest.mark.parametrize("how", ["request", "session", "header"])
+@pytest.mark.parametrize("how", ["request", "header"])
 def test_a_login_cookie_stays_off_the_free_proxies(proxied, name, how):
     s = CloudflareSession(mode="requests")
     kwargs = {}
     if how == "request":
         kwargs["cookies"] = {name: KEY}
-    elif how == "session":
-        s.cookies.set(name, KEY)
     else:
         kwargs["headers"] = {"Cookie": f"a=1; {name}={KEY}"}
     s.get(URL, **kwargs)
@@ -342,10 +344,6 @@ def _with_cookie(how, name):
         kwargs["cookies"] = {name: KEY}
     elif how == "request jar":
         kwargs["cookies"] = requests.cookies.cookiejar_from_dict({name: KEY})
-    elif how == "session jar":
-        s.cookies.set(name, KEY)
-    elif how == "set by the site":
-        s.cookies.set(name, KEY, domain="api.example.org")
     elif how == "str header":
         kwargs["headers"] = {"Cookie": f"CONSENT=1; {name}={KEY}"}
     elif how == "bytes header":
@@ -357,7 +355,7 @@ def _with_cookie(how, name):
     return s, kwargs
 
 
-HOW = ["request dict", "request jar", "session jar", "set by the site", "str header",
+HOW = ["request dict", "request jar", "str header",
        "bytes header", "bytes header name", "session header"]
 
 
@@ -396,9 +394,134 @@ def test_a_cookie_without_a_name_is_not_logged(proxied, caplog):
     assert not proxied and KEY not in caplog.text
 
 
-def test_a_cookie_of_the_curl_session_counts(proxied, monkeypatch):
+MALFORMED = [
+    f"={KEY}", KEY, f"SOCS=1, xs={KEY}", f"SOCS=1,xs={KEY}", f"SOCS=1 xs={KEY}",
+    f"SOCS=1\txs={KEY}", f"SOCS=1\x0bxs={KEY}", f"SOCS=1; ={KEY}", f"SOCS=1; {KEY}",
+    f"CONSENT=1;;xs={KEY}", f' SOCS="1, xs={KEY}"',
+]
+
+
+@pytest.mark.parametrize("header", MALFORMED)
+@pytest.mark.parametrize("encode", [str, str.encode])
+def test_a_header_that_is_not_clean_pairs_is_secret(proxied, caplog, header, encode):
     s = CloudflareSession(mode="requests")
-    jar = requests.cookies.cookiejar_from_dict({"li_at": KEY})
-    s._curl = type("Curl", (), {"cookies": type("Cookies", (), {"jar": jar})()})()
-    s.get(URL)
-    assert not proxied
+    s.headers["Cookie"] = encode(header)  # requests refuses some of these later
+    assert s._private_cookie({}) is not None
+    assert KEY not in s._private_cookie({})
+
+
+@pytest.mark.parametrize("cookies", [
+    {"SOCS": f"1, xs={KEY}"}, {"SOCS": f"1 {KEY}"}, {"SOCS": f"1\n{KEY}"},
+    {"SOCS": f"1; xs={KEY}"}, {f"SOCS=1; xs": KEY}, {"": KEY},
+])
+def test_a_cookie_argument_that_is_not_clean_is_secret(proxied, caplog, cookies):
+    CloudflareSession(mode="requests").get(URL, cookies=cookies)
+    assert not proxied and KEY not in caplog.text
+
+
+@pytest.mark.parametrize("header", ["SOCS=1", "CONSENT=YES+cb; SOCS=CAE=; over18=1;"])
+def test_a_clean_header_of_consent_cookies_uses_the_free_proxies(proxied, header):
+    CloudflareSession(mode="requests").get(URL, headers={"Cookie": header})
+    assert proxied
+
+
+@pytest.fixture
+def free_proxy(monkeypatch):
+    """The real retry code, with a fake anon_requests: what the proxy receives."""
+    received = []
+
+    class Proxy(requests.adapters.BaseAdapter):
+        def send(self, request, **kwargs):
+            received.append(request)
+            response = requests.Response()
+            response.status_code, response.url, response.request = 200, request.url, request
+            return response
+
+        def close(self):
+            pass
+
+    class Rotating(requests.Session):
+        def __init__(self, **kwargs):
+            super().__init__()
+            self.trust_env = False
+            self.mount("http://", Proxy())
+            self.mount("https://", Proxy())
+
+    fake = types.SimpleNamespace(ProxyType=types.SimpleNamespace(SOCKS5=5),
+                                 RotatingProxySession=Rotating)
+    monkeypatch.setitem(sys.modules, "anon_requests", fake)
+    monkeypatch.setenv("UNBLOCK_REQUESTS_PROXY_ON_429", "1")
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy",
+                 "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    return received
+
+
+@pytest.fixture
+def limited(monkeypatch):
+    def send(self, request, **kwargs):
+        response = requests.Response()
+        response.status_code, response.url, response.request = 429, request.url, request
+        return response
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+
+
+def test_the_session_jar_never_reaches_a_free_proxy(free_proxy, limited):
+    s = CloudflareSession(mode="requests")
+    s.cookies.set("sid", KEY)
+    s.cookies.set("li_at", KEY, domain="api.example.org")
+    assert s.get(URL).status_code == 200
+    assert free_proxy and not any("Cookie" in r.headers for r in free_proxy)
+    assert not any(KEY in f"{r.url} {r.headers} {r.body}" for r in free_proxy)
+
+
+def test_tutubo_still_falls_back(free_proxy, limited):
+    s = CloudflareSession(mode="requests")
+    s.cookies.set("YSC", KEY, domain=".youtube.com")  # set by the site
+    r = s.get(CHANNEL, headers={"Accept-Language": "en-US,en;q=0.9"}, cookies=YT_COOKIES,
+              timeout=30)
+    assert r.status_code == 200
+    assert "SOCS=" in free_proxy[0].headers["Cookie"]
+    assert KEY not in str(free_proxy[0].headers)
+
+
+def test_pypornhub_still_falls_back(free_proxy, limited):
+    s = CloudflareSession(mode="requests")
+    s.headers.update({"Accept-Language": "en-US,en;q=0.9"})
+    s.cookies.update(PH_COOKIES)
+    s.cookies.set("KEY", "1*2:3:4:1", domain="www.example.org", path="/")
+    s.cookies.set("ss", KEY, domain=".example.org")
+    assert s.get("https://www.example.org/video/search?search=x&page=2").status_code == 200
+    assert free_proxy and "Cookie" not in free_proxy[0].headers
+
+
+@pytest.mark.parametrize("header, retried", [
+    (None, True), ("SOCS=1", True), (f"SOCS=1, xs={KEY}", False), (f"={KEY}", False),
+])
+def test_real_curl_cffi_against_a_local_server(free_proxy, header, retried):
+    pytest.importorskip("curl_cffi")
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(429)
+            self.send_header("Set-Cookie", f"YSC={KEY}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        s = CloudflareSession(mode="curl_cffi")
+        url = f"http://127.0.0.1:{server.server_port}/x"
+        headers = {"Cookie": header} if header else {}
+        for _ in range(2):  # the second request holds the cookie of the site
+            status = s.get(url, headers=headers, timeout=10).status_code
+            assert status == (200 if retried else 429)
+    finally:
+        server.shutdown()
+    assert len(free_proxy) == (2 if retried else 0)
+    assert not any(KEY in str(r.headers) for r in free_proxy)
