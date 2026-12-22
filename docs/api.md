@@ -20,6 +20,9 @@ CloudflareSession(
     curl_options: dict | None = None,
     ip_family: str | None = None,
     timeout: float | None = None,
+    secret_names: Iterable[str] = (),
+    private: bool = False,
+    proxy_secrets: bool = False,
 )
 ```
 
@@ -42,6 +45,40 @@ inherited: `.headers`, `.params`, `.cookies`, `.mount`,
 | `curl_options` | `None` | `{CurlOpt: value}` passed to the curl_cffi session the object creates. |
 | `ip_family` | `None` | `"ipv4"` or `"ipv6"` restricts every connection of the session to that family (curl's IP resolve option in `curl_cffi` mode, a source-address adapter in `requests` mode). A pinned session never leaves the family, so the Wayback, FlareSolverr and proxy fallbacks are off, and the `wayback`, `flaresolverr` and `browserless` modes raise `ValueError`. In `curl_cffi` mode the connection is bound to the family's wildcard address (`CURLOPT_INTERFACE` `host!0.0.0.0` / `host!::`), so the kernel refuses a target of the other family however its literal is written (decimal, hex, short or mapped forms) and also for redirects; only `http` and `https` are accepted, redirects included. Redirects are followed by libcurl as for an unpinned session. One gap: libcurl cannot make an IPv6 socket v6-only, so on an `ipv6` pin a v4-mapped literal (`::ffff:a.b.c.d`) as a redirect target can reach IPv4; a mapped literal in the request URL itself is refused. In `requests` mode the adapter binds the same way and sets `IPV6_V6ONLY` on IPv6 sockets. |
 | `timeout` | `None` | Default `timeout` in seconds for `request()` and the method shortcuts. A per-request `timeout` wins, and `timeout=None` on a request disables it. `session.send(prepared)` and the Wayback and solver fetches do not use it. In `curl_cffi` mode it caps the whole transfer. See [Timeouts](advanced.md#timeouts). |
+| `secret_names` | `()` | More parameter, header and body field names that hold a credential. |
+| `private` | `False` | Every request carries a credential. Also an argument of one request: `get(url, private=True)`. |
+| `proxy_secrets` | `False` | Lets a request with a credential or a cookie go through the rotating free proxies of `PROXY_ON_429`. |
+
+### Requests with a credential
+
+A request with a credential is not sent to the Wayback Machine and, without
+`proxy_secrets`, not through the free proxies. It has URL userinfo, `auth`, or a
+parameter, header or body field with a secret name. Names are split into words
+at punctuation, digits and capitals, and the words `key`, `token`, `secret`,
+`password`, `pass`, `passphrase`, `bearer`, `auth`, `credential`, `jwt`, `sig`,
+`signature`, `session`, `sid` and the like count.
+
+Cookies, auth headers and the body never go to the archive: it gets the URL,
+the user agent and the `Accept` headers. So a cookie does not stop the archive.
+It stops the free proxies, unless it is a consent or age cookie: `CONSENT`,
+`SOCS`, `CookieConsent`, `cookieconsent_status`, `cookie_consent`,
+`cookies_accepted`, `cookiesBannerSeen`, `OptanonConsent`,
+`OptanonAlertBoxClosed`, `euconsent-v2`, `gdpr`, `gdpr_consent`, `age_verified`,
+`age_gate`, `over18`, `accessAgeDisclaimerPH` or `accessAgeDisclaimerUK`. This
+holds for the `Cookie` header and `cookies=`. The session jar, with the cookies
+that a site set, never goes to a free proxy. A header that is not a list of
+`name=value` pairs, or a value with a comma, a space or a control character,
+also stops the proxies. The log names the cookie. `proxy_secrets=True`
+allows all of them.
+
+The guess for a key in the path is narrow: a segment of 24 or more letters and
+digits, with no separator, with small and capital letters and digits, not only
+hex, in a URL that does not end like an image, and not a YouTube channel ID. A UUID, a hex hash, a JWT or a
+token with `-` or `_` is not found this way. Set `private` for each such key.
+
+The text of an exception that `request()` raises shows the URL with these values
+masked. `exc.request` and `exc.response` keep the real URL, and so does the
+message of `response.raise_for_status()`.
 
 ### Mode resolution (explicit, then env, then auto)
 

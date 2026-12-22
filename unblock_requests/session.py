@@ -3,13 +3,16 @@ from __future__ import annotations
 
 import html
 import ipaddress
+import json
+import logging
 import os
 import re
 import socket
 import time
-from urllib.parse import unquote, urljoin, urlsplit
+from http.cookiejar import CookieJar
+from urllib.parse import parse_qsl, unquote, unquote_plus, urljoin, urlsplit
 from urllib.request import getproxies
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -23,6 +26,134 @@ _WAYBACK_AVAILABLE_API = "http://archive.org/wayback/available"
 _VALID_MODES = {"requests", "curl_cffi", "wayback", "flaresolverr", "browserless"}
 
 _DIRECT_MODES = {"requests", "curl_cffi"}
+
+_SECRET_WORDS = frozenset("""key keys apikey accesskey secretkey appkey authkey consumerkey
+privatekey clientkey userkey token tokens secret secrets password passwd pwd passkey auth
+authorization oauth credential credentials jwt sig signature session sid cookie pass passphrase
+bearer""".split())
+_SECRET_ENDINGS = ("apikey", "token", "secret", "password", "passwd", "signature",
+                   "sessionid", "sessid")
+_WORD = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+")
+# the other reading of a run of capitals: APIkey is API + key
+_CAPS_WORD = re.compile(r"[A-Z]+(?=[a-z])|[a-z]+|[A-Z]+")
+_TOKEN = re.compile(r"[A-Za-z0-9]{24,}={0,2}")
+_HEX = re.compile(r"[0-9A-Fa-f]+")
+_YOUTUBE_CHANNEL = re.compile(r"UC[A-Za-z0-9_-]{22}")
+# the only request headers that the archive gets
+_ARCHIVE_HEADERS = frozenset({"user-agent", "accept", "accept-encoding", "accept-language"})
+# The only cookies that may go through the free proxies: consent and age answers.
+# A list of secret names can never be complete, so every other cookie is secret.
+_PUBLIC_COOKIES = frozenset("""consent socs cookieconsent cookieconsent_status cookie_consent
+cookies_accepted cookiesbannerseen optanonconsent optanonalertboxclosed euconsent-v2 gdpr
+gdpr_consent age_verified age_gate over18 accessagedisclaimerph
+accessagedisclaimeruk""".split())
+# image servers put signed, random-looking parts in a path that is public
+_IMAGE = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg")
+# a second cookie can hide behind a comma, a space or a control character
+_COOKIE_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+_COOKIE_VALUE = re.compile(r"[^\x00-\x20\x7f-\x9f,;]*")
+LOG = logging.getLogger("unblock_requests")
+
+
+def is_secret_name(name: str | bytes, extra: frozenset = frozenset()) -> bool:
+    """Whether a parameter, header or field called *name* holds a credential.
+    The name is split into words at punctuation, digits and capitals; *extra*
+    adds whole names in lower case."""
+    if isinstance(name, bytes):
+        name = name.decode("latin-1")
+    return name.lower() in extra or any(
+        w in _SECRET_WORDS or w.endswith(_SECRET_ENDINGS)
+        for w in (word.lower() for word in _WORD.findall(name) + _CAPS_WORD.findall(name)))
+
+
+def _random_token(text: str) -> bool:
+    """Whether *text* looks like a generated token. The guess is narrow, so that
+    titles, slugs, file names and hashes are not taken for one: 24 or more
+    letters and digits with no separator, with small and capital letters and
+    digits, and not only hex."""
+    return bool(_TOKEN.fullmatch(text) and not _HEX.fullmatch(text)
+                and not _YOUTUBE_CHANNEL.fullmatch(text)
+                and re.search("[a-z]", text) and re.search("[A-Z]", text)
+                and re.search("[0-9]", text))
+
+
+def _has_secret(url: str, headers: dict, names: frozenset = frozenset()) -> bool:
+    """Whether *url* or *headers* carry a credential: userinfo, a parameter or
+    header with a secret name, or a path segment that looks like a token."""
+    parts = urlsplit(url)
+    if parts.username is not None:
+        return True
+    for piece in re.split("[&;]", f"{parts.query}&{parts.fragment}"):
+        name, equals, _ = piece.partition("=")
+        if is_secret_name(unquote_plus(name), names) or (not equals and _random_token(name)):
+            return True
+    image = parts.path.lower().endswith(_IMAGE)
+    for segment in parts.path.split("/"):
+        head, *params = unquote(segment).split(";")
+        if (not image and _random_token(head)) or any(is_secret_name(p.partition("=")[0], names)
+                                      for p in params):
+            return True
+    # a Cookie header is judged by the names of its cookies, and never goes to the archive
+    return any(v is not None and k.lower() not in ("cookie", b"cookie")
+               and is_secret_name(k, names) for k, v in headers.items())
+
+
+def _body_has_secret(data: Any, json_body: Any, files: Any, names: frozenset) -> bool:
+    """Whether a request body may carry a credential. A body that cannot be
+    read, such as a file or a stream, counts as one."""
+    def walk(value: Any) -> bool:
+        if isinstance(value, dict):
+            return any(is_secret_name(k if isinstance(k, bytes) else str(k), names)
+                       or walk(v) for k, v in value.items())
+        return isinstance(value, (list, tuple)) and any(walk(v) for v in value)
+
+    if files or walk(json_body):
+        return True
+    if not data:
+        return False
+    if isinstance(data, (str, bytes)):
+        text = data.decode("latin-1") if isinstance(data, bytes) else data
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = dict(parse_qsl(text, keep_blank_values=True, strict_parsing=False))
+            return "=" not in text or walk(parsed)
+        return not isinstance(parsed, (dict, list)) or walk(parsed)
+    if isinstance(data, (list, tuple)):
+        return any(is_secret_name(k, names) for k, _ in data)
+    return not isinstance(data, dict) or walk(data)
+
+
+def redact_url_secrets(text: str, names: frozenset = frozenset(),
+                       private: bool = False) -> str:
+    """*text* with the credentials of the URLs in it masked: userinfo, secret
+    parameters and token-like path segments. *private* masks all that follows
+    the host."""
+    def param(m: re.Match) -> str:
+        secret = is_secret_name(unquote_plus(m[2]), names) or _random_token(m[3])
+        return f"{m[1]}{m[2]}=***" if secret and m[3] else m[0]
+
+    text = re.sub(r"(://)[^/?#\s'\"]+@", r"\1***@", text)
+    if private:
+        return re.sub(r"(https?://[^/?#\s'\"]+|url: )[/?#][^\s'\"]*", r"\1/***", text)
+    text = re.sub(r"([?&;#])([^=&;#?/\s'\"]+)=([^&;#\s'\"]*)", param, text)
+    return re.sub(r"(?<=[^/]/)[^/?#;\s'\"()]+",
+                  lambda m: "***" if _random_token(unquote(m[0])) else m[0], text)
+
+
+def _scrub(exc: BaseException, names: frozenset, private: bool, secret: bool) -> None:
+    """Mask credentials in the text of *exc*. ``exc.request`` and
+    ``exc.response`` stay as they are, for the caller."""
+    text = str(exc)
+    clean = redact_url_secrets(text, names, private)
+    if clean != text:
+        exc.args = (clean,)
+        if isinstance(exc, OSError) and exc.strerror is not None:
+            # it prints these instead of args
+            del exc.errno, exc.strerror, exc.filename, exc.filename2
+    if secret or clean != text:  # the chained errors quote the URL too
+        exc.__cause__ = exc.__context__ = None
+
 
 _FASTLY_TITLE = "client challenge"
 # the time that the browser of FlareSolverr gets to pass a Fastly challenge
@@ -301,7 +432,13 @@ def wayback_html(url: str, *, timeout: float = 30.0,
     """Return the latest Wayback Machine snapshot of *url* as raw HTML, or
     ``None`` if the archive has no usable capture. archive.org is not
     Cloudflare-gated, so plain ``requests`` is used, or *get* (a
-    ``requests.get`` work-alike) when the caller routes the fetches itself."""
+    ``requests.get`` work-alike) when the caller routes the fetches itself.
+    A *url* or *headers* with a credential give ``None``: nothing is sent.
+    Of *headers*, only the user agent and the ``Accept`` ones are sent."""
+    if _has_secret(url, headers or {}):
+        return None
+    headers = {k: v for k, v in (headers or {}).items()
+               if isinstance(k, str) and k.lower() in _ARCHIVE_HEADERS}
     headers = headers or _DEFAULT_HEADERS
     get = get or requests.get
     snap = None
@@ -395,6 +532,17 @@ class CloudflareSession(requests.Session):
                                  ``request()``. A per-request ``timeout``
                                  wins. ``send()`` and the wayback and solver
                                  fetches do not use it.
+        secret_names:            more query parameter and header names that mark
+                                 a request as carrying a credential. Such a
+                                 request is never sent to the Wayback Machine or
+                                 through rotating proxies. Names are matched by
+                                 word: ``key``, ``token``, ``auth`` and the like.
+        private:                 treat every request as carrying a credential,
+                                 for a key in the path that no name shows. Also
+                                 an argument of one request:
+                                 ``get(url, private=True)``.
+        proxy_secrets:           let a request with a credential go through the
+                                 rotating free proxies of ``PROXY_ON_429``.
     """
 
     def __init__(self, *, mode: str | None = None,
@@ -408,7 +556,10 @@ class CloudflareSession(requests.Session):
                  env_prefix: str = "UNBLOCK_REQUESTS",
                  curl_options: dict | None = None,
                  ip_family: str | None = None,
-                 timeout: float | None = None) -> None:
+                 timeout: float | None = None,
+                 secret_names: Iterable[str] = (),
+                 private: bool = False,
+                 proxy_secrets: bool = False) -> None:
         super().__init__()
         if mode is not None and mode.lower() not in _VALID_MODES:
             raise ValueError(f"mode must be one of {sorted(_VALID_MODES)} or None, got {mode!r}")
@@ -430,6 +581,9 @@ class CloudflareSession(requests.Session):
         self.wayback_fallback = wayback_fallback
         self.flaresolverr_fallback = flaresolverr_fallback
         self.impersonate = impersonate
+        self.secret_names = frozenset(n.lower() for n in secret_names)
+        self.private = private
+        self.proxy_secrets = proxy_secrets
         self.env_prefix = env_prefix
         self.timeout = timeout
         self.headers.update(_DEFAULT_HEADERS)
@@ -504,6 +658,57 @@ class CloudflareSession(requests.Session):
         if self.ip_family:
             return False
         return bool(self._fs_url()) and self._flaresolverr_fallback_flag()
+
+    def _carries_secret(self, url: str, kwargs: dict) -> bool:
+        """Whether the URL, the authentication or a header holds a credential.
+        Cookies do not count here: the archive never gets them."""
+        headers = {**self.headers, **(kwargs.get("headers") or {})}
+        return bool(kwargs.get("auth") or self.auth
+                    or _has_secret(_full_url(url, self.params), headers, self.secret_names))
+
+    def _private_cookie(self, kwargs: dict) -> str | None:
+        """The name of a cookie that goes through a free proxy with this request
+        and is not a consent or age answer, or ``None``. A proxied request
+        takes the ``Cookie`` header and ``cookies=``, never the session jar."""
+        pairs: list[tuple[Any, ...]] = []
+        for headers in (self.headers, kwargs.get("headers") or {}):
+            for key, value in headers.items():
+                if key.lower() not in ("cookie", b"cookie") or value is None:
+                    continue
+                if isinstance(value, bytes):
+                    value = value.decode("latin-1")
+                parts = str(value).removesuffix(";").split(";")
+                for n, part in enumerate(parts):
+                    pairs.append(tuple((part[1:] if n and part[:1] == " " else part)
+                                       .partition("=")))
+        given = kwargs.get("cookies") or {}
+        items = ([(c.name, c.value) for c in given] if isinstance(given, CookieJar)
+                 else dict(given).items())
+        pairs += [(name, "=", value) for name, value in items]
+        for name, equals, value in pairs:
+            if isinstance(name, bytes):
+                name = name.decode("latin-1")
+            if isinstance(value, bytes):
+                value = value.decode("latin-1")
+            # what is no name may be a value, so it is not shown
+            if not equals or not _COOKIE_NAME.fullmatch(str(name)):
+                return "(not a name=value pair)"
+            if (name.lower() not in _PUBLIC_COOKIES or name.lower() in self.secret_names
+                    or not _COOKIE_VALUE.fullmatch(str(value))):
+                return name
+        return None
+
+    def _may_use_free_proxies(self, secret: bool, kwargs: dict) -> bool:
+        if self.proxy_secrets:
+            return True
+        if secret or _body_has_secret(kwargs.get("data"), kwargs.get("json"),
+                                      kwargs.get("files"), self.secret_names):
+            return False
+        cookie = self._private_cookie(kwargs)
+        if cookie is not None:
+            LOG.warning("not retried through the free proxies: cookie %r is not a "
+                        "consent or age cookie (proxy_secrets=True allows it)", cookie)
+        return cookie is None
 
     def _proxy_on_429(self) -> bool:
         """Opt-in (env ``<PREFIX>_PROXY_ON_429``): on a rate-limit, retry through
@@ -762,7 +967,19 @@ class CloudflareSession(requests.Session):
 
     # -- the one override that makes the whole Session cloudflare-aware ----
 
-    def request(self, method: str, url: str, **kwargs) -> Response:  # type: ignore[override]
+    def request(self, method: str, url: str, *, private: bool = False,
+                **kwargs) -> Response:  # type: ignore[override]
+        private = private or self.private
+        secret = private
+        try:
+            full = _full_url(url, kwargs.get("params"))
+            secret = private or self._carries_secret(full, kwargs)
+            return self._dispatch(method, url, secret, **kwargs)
+        except Exception as exc:
+            _scrub(exc, self.secret_names, private, secret)
+            raise
+
+    def _dispatch(self, method: str, url: str, secret: bool, **kwargs) -> Response:
         if self.timeout is not None:
             kwargs.setdefault("timeout", self.timeout)
         mode = self._resolved_mode()
@@ -778,6 +995,9 @@ class CloudflareSession(requests.Session):
                 "trust_env=False or proxies)")
 
         if mode == "wayback":
+            if secret:
+                raise RuntimeError("the request carries a credential, so it is not "
+                                   "sent to the Wayback Machine")
             resp = self._via_wayback(full, proxies)
             if resp is None:
                 raise RuntimeError(f"no Wayback Machine snapshot available for {full}")
@@ -816,13 +1036,14 @@ class CloudflareSession(requests.Session):
             # rate-limited → optionally retry through rotating proxies (opt-in)
             # a proxy of the caller is never swapped for a rotated one
             if resp.status_code == 429 and self._proxy_on_429() \
-                    and not self._proxy_for_either_scheme(full, proxies):
+                    and not self._proxy_for_either_scheme(full, proxies) \
+                    and self._may_use_free_proxies(secret, kwargs):
                 proxied = self._via_proxies(method, url, **kwargs)
                 if proxied is not None:
                     return proxied
             return resp
         except Exception:
-            if is_get and self._do_wayback_fallback():
+            if is_get and not secret and self._do_wayback_fallback():
                 resp = self._via_wayback(full, proxies)
                 if resp is not None:
                     return resp
