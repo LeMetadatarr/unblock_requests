@@ -106,3 +106,13 @@ UNBLOCK_REQUESTS_TRANSPORT=wayback python my_scraper.py
 
 ---
 [← Quickstart](quickstart.md) · [Home](../README.md) · [Composition →](composition.md)
+
+## Fastly challenges
+
+FlareSolverr does not know the Fastly page "Client Challenge" and returns it at once. The
+session then asks again and gives the browser 3 seconds to pass the check.
+
+The session keeps the pass that Fastly gives to the browser (the cookies `_fs_ch_*`). It sends
+the pass with the next requests, which then need no solver. On bandcamp.com, a pass is valid for
+one hour and for all artist sites. When it ends, `flaresolverr_fallback` gets a new one. No other
+cookie of the solver is kept.
