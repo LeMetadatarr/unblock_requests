@@ -1,4 +1,6 @@
 """A request that carries a credential is never sent to the Wayback Machine."""
+import traceback
+
 import pytest
 import requests
 
@@ -87,3 +89,125 @@ def test_a_request_without_credential_still_reaches_the_archive(sent):
     with pytest.raises(requests.ConnectionError):
         s.get(URL, params={"page": 2})
     assert archive(sent)
+
+
+SECRET_NAMES = [
+    "api_key", "apikey", "apiKey", "APIKey", "key", "access_key", "app_key", "auth_key",
+    "consumer_key", "token", "access_token", "access_token[]", "data[api.key]", "secret",
+    "client_secret", "password", "passwd", "pwd", "auth", "oauth", "credential",
+    "credentials", "jwt", "sig", "signature", "X-Amz-Signature", "session", "sid",
+    "session_id", "sessionid", "jsessionid", "X-Api-Key",
+]
+PLAIN_NAMES = ["page", "monkey", "keyboard", "donkey_id", "author", "design", "q", "offset"]
+
+
+@pytest.mark.parametrize("name", SECRET_NAMES)
+@pytest.mark.parametrize("template", ["?{}=", "?a=1;{}=", "#{}=", "/x;{}="])
+def test_a_secret_name_keeps_the_url_from_the_archive(sent, name, template):
+    with pytest.raises(requests.ConnectionError) as info:
+        session().get(URL + template.format(name) + KEY)
+    assert not archive(sent)
+    assert KEY not in "".join(traceback.format_exception(info.value))
+
+
+@pytest.mark.parametrize("name", PLAIN_NAMES)
+def test_a_plain_name_still_reaches_the_archive(sent, name):
+    with pytest.raises(requests.ConnectionError):
+        session().get(URL, params={name: "value"})
+    assert archive(sent)
+
+
+@pytest.mark.parametrize("path, token", [
+    ("/v1/9f8b7c6d5e4f3a2b1c0d9e8f/feed", "9f8b7c6d5e4f3a2b1c0d9e8f"),
+    ("/123e4567-e89b-12d3-a456-426614174000", "426614174000"),
+    ("/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/getMe", "AAHdqTcvCH1vG"),
+])
+def test_a_token_in_the_path(sent, path, token):
+    with pytest.raises(requests.ConnectionError) as info:
+        session().get("https://api.example.org" + path)
+    assert not archive(sent)
+    assert token not in "".join(traceback.format_exception(info.value))
+
+
+@pytest.mark.parametrize("on_session", [True, False])
+def test_a_private_request(sent, on_session):
+    s = session(private=on_session)
+    with pytest.raises(requests.ConnectionError) as info:
+        s.get("https://api.example.org/u/hunter2", **({} if on_session else {"private": True}))
+    assert not archive(sent)
+    assert "hunter2" not in str(info.value)
+    assert info.value.request.url.endswith("/hunter2")
+
+
+def test_a_header_name_in_bytes(sent):
+    with pytest.raises(requests.ConnectionError):
+        session().get(URL, headers={b"X-Api-Key": KEY})
+    assert not archive(sent)
+
+
+def test_the_error_keeps_its_request_for_the_caller(sent):
+    with pytest.raises(requests.ConnectionError) as info:
+        session().get(URL, params={"api_key": KEY, "page": 2})
+    assert KEY in info.value.request.url
+    assert KEY not in str(info.value) + repr(info.value.args)
+
+
+def test_own_errors_name_no_secret():
+    s = CloudflareSession(mode="curl_cffi", ip_family="ipv6")
+    with pytest.raises(requests.ConnectionError) as info:
+        s.get(f"https://user:{KEY}@[::ffff:127.0.0.1]/x?token={KEY}")
+    assert KEY not in str(info.value)
+    s = CloudflareSession(mode="browserless", browserless_url="http://localhost:1")
+    with pytest.raises(requests.exceptions.ProxyError) as info:
+        s.get(URL, params={"api_key": KEY}, proxies={"https": "http://proxy.example.org:1"})
+    assert KEY not in str(info.value)
+
+
+def test_an_os_error_with_two_arguments(monkeypatch):
+    def send(self, request, **kwargs):
+        raise OSError(5, f"cannot read {request.url}")
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    with pytest.raises(OSError) as info:
+        CloudflareSession(mode="requests").get(URL, params={"api_key": KEY})
+    assert KEY not in str(info.value)
+
+
+SECRET_REQUESTS = [
+    {"data": {"user": "u", "password": KEY}}, {"data": f"user=u&password={KEY}"},
+    {"data": [("token", KEY)]}, {"json": {"login": {"apiKey": KEY}}},
+    {"data": b"\x00opaque"}, {"files": {"f": b"x"}},
+    {"headers": {"Authorization": KEY}}, {"cookies": {"id": KEY}},
+    {"params": {"access_key": KEY}}, {"private": True},
+]
+
+
+@pytest.fixture
+def proxied(monkeypatch):
+    calls = []
+
+    def send(self, request, **kwargs):
+        response = requests.Response()
+        response.status_code, response.url, response.request = 429, request.url, request
+        return response
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    monkeypatch.setenv("UNBLOCK_REQUESTS_PROXY_ON_429", "1")
+    monkeypatch.setattr(CloudflareSession, "_via_proxies",
+                        lambda self, method, url, **kwargs: calls.append(url))
+    return calls
+
+
+@pytest.mark.parametrize("kwargs", SECRET_REQUESTS)
+def test_a_secret_stays_off_the_free_proxies(proxied, kwargs):
+    CloudflareSession(mode="requests").post(URL, **kwargs)
+    assert not proxied
+    CloudflareSession(mode="requests", proxy_secrets=True).post(URL, **kwargs)
+    assert proxied
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"data": {"q": "x"}}, {"json": {"page": 1}},
+                                    {"data": "q=x&page=2"}])
+def test_a_plain_body_uses_the_free_proxies(proxied, kwargs):
+    CloudflareSession(mode="requests").post(URL, **kwargs)
+    assert proxied

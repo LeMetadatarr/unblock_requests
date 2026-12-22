@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import html
 import ipaddress
+import json
 import os
 import re
 import socket
 import time
-from urllib.parse import parse_qsl, unquote, urljoin, urlsplit
+from urllib.parse import parse_qsl, unquote, unquote_plus, urljoin, urlsplit
 from urllib.request import getproxies
 from typing import Any, Callable, Iterable
 
@@ -24,21 +25,112 @@ _VALID_MODES = {"requests", "curl_cffi", "wayback", "flaresolverr", "browserless
 
 _DIRECT_MODES = {"requests", "curl_cffi"}
 
-_SECRET_PARAM = re.compile(
-    r"[\w.-]*(?:api[_-]?key|token|secret|passw(?:or)?d|passkey|signature)"
-    r"|key|pwd|sig|auth|authorization|sid|session_?id", re.IGNORECASE)
-_SECRET_HEADER = re.compile(r"auth|cookie|key|token|secret|passw|session", re.IGNORECASE)
+_SECRET_WORDS = frozenset("""key keys apikey accesskey secretkey appkey authkey consumerkey
+privatekey clientkey userkey token tokens secret secrets password passwd pwd passkey auth
+authorization oauth credential credentials jwt sig signature session sid cookie""".split())
+_SECRET_ENDINGS = ("apikey", "token", "secret", "password", "passwd", "signature",
+                   "sessionid", "sessid")
+_WORD = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+")
+_UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", re.IGNORECASE)
+
+
+def is_secret_name(name: str | bytes, extra: frozenset = frozenset()) -> bool:
+    """Whether a parameter, header or field called *name* holds a credential.
+    The name is split into words at punctuation, digits and capitals; *extra*
+    adds whole names in lower case."""
+    if isinstance(name, bytes):
+        name = name.decode("latin-1")
+    return name.lower() in extra or any(
+        w in _SECRET_WORDS or w.endswith(_SECRET_ENDINGS)
+        for w in (word.lower() for word in _WORD.findall(name)))
+
+
+def _random_token(text: str) -> bool:
+    """Whether *text* looks like a generated token: a UUID, or a long run that
+    mixes letters and digits."""
+    def mixed(run: str) -> bool:
+        return any(c.isdigit() for c in run) and any(c.isalpha() for c in run)
+
+    return bool(_UUID.search(text)
+                or any(len(run) >= 16 and mixed(run) for run in re.split(r"[^A-Za-z0-9]+", text))
+                or (len(text) >= 24 and mixed(text)
+                    and any(c.isupper() for c in text) and any(c.islower() for c in text)))
 
 
 def _has_secret(url: str, headers: dict, names: frozenset = frozenset()) -> bool:
-    """Whether *url* or *headers* carry a credential, by userinfo or by name.
-    *names* adds lower-case parameter and header names."""
+    """Whether *url* or *headers* carry a credential: userinfo, a parameter or
+    header with a secret name, or a path segment that looks like a token."""
     parts = urlsplit(url)
-    query = parse_qsl(parts.query, keep_blank_values=True) + parse_qsl(parts.fragment)
-    return (parts.username is not None
-            or any(_SECRET_PARAM.fullmatch(k) or k.lower() in names for k, _ in query)
-            or any(v is not None and (_SECRET_HEADER.search(k) or k.lower() in names)
-                   for k, v in headers.items()))
+    if parts.username is not None:
+        return True
+    for piece in re.split("[&;]", f"{parts.query}&{parts.fragment}"):
+        name, equals, _ = piece.partition("=")
+        if is_secret_name(unquote_plus(name), names) or (not equals and _random_token(name)):
+            return True
+    for segment in parts.path.split("/"):
+        head, *params = unquote(segment).split(";")
+        if _random_token(head) or any(is_secret_name(p.partition("=")[0], names)
+                                      for p in params):
+            return True
+    return any(v is not None and is_secret_name(k, names) for k, v in headers.items())
+
+
+def _body_has_secret(data: Any, json_body: Any, files: Any, names: frozenset) -> bool:
+    """Whether a request body may carry a credential. A body that cannot be
+    read, such as a file or a stream, counts as one."""
+    def walk(value: Any) -> bool:
+        if isinstance(value, dict):
+            return any(is_secret_name(k if isinstance(k, bytes) else str(k), names)
+                       or walk(v) for k, v in value.items())
+        return isinstance(value, (list, tuple)) and any(walk(v) for v in value)
+
+    if files or walk(json_body):
+        return True
+    if not data:
+        return False
+    if isinstance(data, (str, bytes)):
+        text = data.decode("latin-1") if isinstance(data, bytes) else data
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = dict(parse_qsl(text, keep_blank_values=True, strict_parsing=False))
+            return "=" not in text or walk(parsed)
+        return not isinstance(parsed, (dict, list)) or walk(parsed)
+    if isinstance(data, (list, tuple)):
+        return any(is_secret_name(k, names) for k, _ in data)
+    return not isinstance(data, dict) or walk(data)
+
+
+def redact_url_secrets(text: str, names: frozenset = frozenset(),
+                       private: bool = False) -> str:
+    """*text* with the credentials of the URLs in it masked: userinfo, secret
+    parameters and token-like path segments. *private* masks all that follows
+    the host."""
+    def param(m: re.Match) -> str:
+        secret = is_secret_name(unquote_plus(m[2]), names) or _random_token(m[3])
+        return f"{m[1]}{m[2]}=***" if secret and m[3] else m[0]
+
+    text = re.sub(r"(://)[^/?#\s'\"]+@", r"\1***@", text)
+    if private:
+        return re.sub(r"(https?://[^/?#\s'\"]+|url: )[/?#][^\s'\"]*", r"\1/***", text)
+    text = re.sub(r"([?&;#])([^=&;#?/\s'\"]+)=([^&;#\s'\"]*)", param, text)
+    return re.sub(r"(?<=[^/]/)[^/?#;\s'\"()]+",
+                  lambda m: "***" if _random_token(unquote(m[0])) else m[0], text)
+
+
+def _scrub(exc: BaseException, names: frozenset, private: bool, secret: bool) -> None:
+    """Mask credentials in the text of *exc*. ``exc.request`` and
+    ``exc.response`` stay as they are, for the caller."""
+    text = str(exc)
+    clean = redact_url_secrets(text, names, private)
+    if clean != text:
+        exc.args = (clean,)
+        if isinstance(exc, OSError):  # it prints these instead of args
+            exc.errno = exc.strerror = None
+            del exc.filename, exc.filename2
+    if secret or clean != text:  # the chained errors quote the URL too
+        exc.__cause__ = exc.__context__ = None
+
 
 _FASTLY_TITLE = "client challenge"
 # the time that the browser of FlareSolverr gets to pass a Fastly challenge
@@ -385,7 +477,14 @@ class CloudflareSession(requests.Session):
         secret_names:            more query parameter and header names that mark
                                  a request as carrying a credential. Such a
                                  request is never sent to the Wayback Machine or
-                                 through rotating proxies.
+                                 through rotating proxies. Names are matched by
+                                 word: ``key``, ``token``, ``auth`` and the like.
+        private:                 treat every request as carrying a credential,
+                                 for a key in the path that no name shows. Also
+                                 an argument of one request:
+                                 ``get(url, private=True)``.
+        proxy_secrets:           let a request with a credential go through the
+                                 rotating free proxies of ``PROXY_ON_429``.
     """
 
     def __init__(self, *, mode: str | None = None,
@@ -400,7 +499,9 @@ class CloudflareSession(requests.Session):
                  curl_options: dict | None = None,
                  ip_family: str | None = None,
                  timeout: float | None = None,
-                 secret_names: Iterable[str] = ()) -> None:
+                 secret_names: Iterable[str] = (),
+                 private: bool = False,
+                 proxy_secrets: bool = False) -> None:
         super().__init__()
         if mode is not None and mode.lower() not in _VALID_MODES:
             raise ValueError(f"mode must be one of {sorted(_VALID_MODES)} or None, got {mode!r}")
@@ -423,6 +524,8 @@ class CloudflareSession(requests.Session):
         self.flaresolverr_fallback = flaresolverr_fallback
         self.impersonate = impersonate
         self.secret_names = frozenset(n.lower() for n in secret_names)
+        self.private = private
+        self.proxy_secrets = proxy_secrets
         self.env_prefix = env_prefix
         self.timeout = timeout
         self.headers.update(_DEFAULT_HEADERS)
@@ -503,7 +606,7 @@ class CloudflareSession(requests.Session):
         # a cookie without a domain was set by the caller, not by a site
         return bool(kwargs.get("auth") or self.auth or kwargs.get("cookies")
                     or any(not c.domain for c in self.cookies)
-                    or _has_secret(url, headers, self.secret_names))
+                    or _has_secret(_full_url(url, self.params), headers, self.secret_names))
 
     def _proxy_on_429(self) -> bool:
         """Opt-in (env ``<PREFIX>_PROXY_ON_429``): on a rate-limit, retry through
@@ -762,7 +865,19 @@ class CloudflareSession(requests.Session):
 
     # -- the one override that makes the whole Session cloudflare-aware ----
 
-    def request(self, method: str, url: str, **kwargs) -> Response:  # type: ignore[override]
+    def request(self, method: str, url: str, *, private: bool = False,
+                **kwargs) -> Response:  # type: ignore[override]
+        private = private or self.private
+        secret = private
+        try:
+            full = _full_url(url, kwargs.get("params"))
+            secret = private or self._carries_secret(full, kwargs)
+            return self._dispatch(method, url, secret, **kwargs)
+        except Exception as exc:
+            _scrub(exc, self.secret_names, private, secret)
+            raise
+
+    def _dispatch(self, method: str, url: str, secret: bool, **kwargs) -> Response:
         if self.timeout is not None:
             kwargs.setdefault("timeout", self.timeout)
         mode = self._resolved_mode()
@@ -776,8 +891,6 @@ class CloudflareSession(requests.Session):
                 f"browserless mode cannot send {full} through the configured proxy; "
                 "use another mode, or remove the proxy for this host (NO_PROXY, "
                 "trust_env=False or proxies)")
-
-        secret = self._carries_secret(full, kwargs)
 
         if mode == "wayback":
             if secret:
@@ -820,7 +933,10 @@ class CloudflareSession(requests.Session):
                     raise RuntimeError("bot challenge served")
             # rate-limited → optionally retry through rotating proxies (opt-in)
             # a proxy of the caller is never swapped for a rotated one
-            if resp.status_code == 429 and not secret and self._proxy_on_429() \
+            if resp.status_code == 429 and self._proxy_on_429() \
+                    and (self.proxy_secrets or not (secret or _body_has_secret(
+                        kwargs.get("data"), kwargs.get("json"), kwargs.get("files"),
+                        self.secret_names))) \
                     and not self._proxy_for_either_scheme(full, proxies):
                 proxied = self._via_proxies(method, url, **kwargs)
                 if proxied is not None:
