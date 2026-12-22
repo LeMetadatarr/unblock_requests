@@ -488,10 +488,22 @@ class CloudflareSession(requests.Session):
             cr = self._follow_through_proxies(method, url, proxies, send)
         else:
             # an empty proxy keeps libcurl from reading the environment itself
-            cr = self._curl_session().request(method, url, proxies={"all": ""}, **send)
+            cr = self._curl_request(method, url, "", **send)
         return _make_response(
             getattr(cr, "url", url), content=cr.content, status=cr.status_code,
             headers=dict(cr.headers), reason=getattr(cr, "reason", "") or "OK")
+
+    def _curl_request(self, method: str, url: str, proxy: str, **kwargs) -> Any:
+        """One curl_cffi request. An empty *proxy* means a direct connection."""
+        try:
+            return self._curl_session().request(method, url, proxies={"all": proxy}, **kwargs)
+        except Exception as error:
+            secret = proxy.split("://")[-1].rpartition("@")[0]
+            if secret:  # libcurl quotes a proxy URL that it cannot use
+                error.args = tuple(a.replace(secret, "***") if isinstance(a, str) else a
+                                   for a in error.args)
+                error.__cause__, error.__suppress_context__ = None, True
+            raise
 
     def _follow_through_proxies(self, method: str, url: str, proxies: dict, send: dict) -> Any:
         """Send with curl_cffi, following redirects here: libcurl keeps one proxy
@@ -516,9 +528,8 @@ class CloudflareSession(requests.Session):
                     send["timeout"] = left
             else:
                 send["timeout"] = timeout
-            cr = self._curl_session().request(
-                method, url, proxies={"all": select_proxy(url, proxies) or ""},
-                allow_redirects=False, **send)
+            cr = self._curl_request(method, url, select_proxy(url, proxies) or "",
+                                    allow_redirects=False, **send)
             location = cr.headers.get("location")
             if not (follow and location and cr.status_code in (301, 302, 303, 307, 308)):
                 return cr
@@ -526,19 +537,23 @@ class CloudflareSession(requests.Session):
             if urlsplit(target).scheme not in ("http", "https"):
                 raise requests.exceptions.InvalidSchema(f"redirect to {target} refused")
             self._refuse_mapped_literal(target)
-            headers = CaseInsensitiveDict(send.get("headers") or {})
+            # the headers that requests does not carry over a redirect
+            drop = ["Cookie", "Proxy-Authorization"]
             if cr.status_code not in (307, 308):
                 if (cr.status_code == 301 and method.upper() == "POST") \
                         or (cr.status_code != 301 and method.upper() != "HEAD"):
                     method = "GET"
                 send.pop("data", None)
                 send.pop("json", None)
-                headers.pop("Content-Type", None)
-                headers.pop("Content-Length", None)
+                drop += ["Content-Length", "Content-Type", "Transfer-Encoding"]
             if self.should_strip_auth(url, target):
-                headers["Authorization"] = None  # also drops the session's header
+                drop.append("Authorization")
+            headers = CaseInsensitiveDict(send.get("headers") or {})
+            for name in drop:
+                headers.pop(name, None)
+                if name in self._curl_session().headers:
+                    headers[name] = None  # no value: the session's header is not sent
             if urlsplit(target).hostname != urlsplit(url).hostname:
-                headers.pop("Cookie", None)
                 send.pop("cookies", None)
             send["headers"] = dict(headers)
             url = target
@@ -589,7 +604,8 @@ class CloudflareSession(requests.Session):
         if not self.curl_options:
             return None
         from curl_cffi.const import CurlOpt  # type: ignore[import]
-        return self.curl_options.get(CurlOpt.PROXY) or None
+        proxy = self.curl_options.get(CurlOpt.PROXY)
+        return (proxy.decode() if isinstance(proxy, bytes) else proxy) or None
 
     def _proxy_for(self, url: str, proxies: dict | None = None) -> str | None:
         """The proxy for *url*: ``curl_options``, else what requests would choose
@@ -598,11 +614,25 @@ class CloudflareSession(requests.Session):
             url, dict(proxies or {}), None, None, None)["proxies"]
         return self._curl_option_proxy() or select_proxy(url, merged) or None
 
+    def _proxy_for_either_scheme(self, url: str, proxies: dict | None = None) -> str | None:
+        """The one proxy for a browser, which follows a page from http to https and
+        back: the proxy for the scheme of *url*, else the one for the other scheme."""
+        scheme, _, rest = url.partition("://")
+        other = "http" if scheme.lower() == "https" else "https"
+        return self._proxy_for(url, proxies) or self._proxy_for(f"{other}://{rest}", proxies)
+
+    def send(self, request: PreparedRequest, **kwargs: Any) -> Response:
+        own = self._curl_option_proxy()
+        if own:
+            kwargs["proxies"] = {"http": own, "https": own}
+        return super().send(request, **kwargs)
+
     def _via_wayback(self, url: str, proxies: dict | None = None) -> Response | None:
         def get(archive_url: str, **kwargs: Any) -> Response:
             # a proxied request stays proxied on its way to the archive, also when
             # no proxy is set for the archive's own scheme or host
-            proxy = self._proxy_for(archive_url, proxies) or self._proxy_for(url, proxies)
+            proxy = (self._proxy_for(archive_url, proxies)
+                     or self._proxy_for_either_scheme(url, proxies))
             verify = self.merge_environment_settings(
                 archive_url, {}, None, None, None)["verify"]
             with requests.Session() as session:
@@ -625,7 +655,7 @@ class CloudflareSession(requests.Session):
         is_get = method.upper() == "GET"
         proxies = kwargs.get("proxies")
 
-        if mode == "browserless" and is_get and self._proxy_for(full, proxies):
+        if mode == "browserless" and is_get and self._proxy_for_either_scheme(full, proxies):
             # its /content call has no proxy field, so the browser would go direct
             raise requests.exceptions.ProxyError(
                 f"browserless mode cannot send {full} through the configured proxy; "
@@ -640,7 +670,8 @@ class CloudflareSession(requests.Session):
 
         try:
             if mode == "flaresolverr" and is_get:
-                resp = self._via_flaresolverr(full, proxy=self._proxy_for(full, proxies))
+                resp = self._via_flaresolverr(
+                    full, proxy=self._proxy_for_either_scheme(full, proxies))
             elif mode == "browserless" and is_get:
                 resp = self._via_browserless(full)
             elif mode == "curl_cffi":
@@ -649,9 +680,6 @@ class CloudflareSession(requests.Session):
                 except ImportError:
                     resp = super().request(method, url, **kwargs)  # curl_cffi absent
             else:
-                own = self._curl_option_proxy()
-                if own:
-                    kwargs["proxies"] = {"http": own, "https": own}
                 resp = super().request(method, url, **kwargs)
             # a blocked GET (a challenge, or an HTML 403 / 503) can escalate to the
             # solver (opt-in), keeping the happy path fast; a served challenge then
@@ -662,7 +690,8 @@ class CloudflareSession(requests.Session):
                     and (blocked or (resp.status_code in (403, 503) and _html(resp))):
                 if self._do_flaresolverr_fallback():
                     try:
-                        solved = self._via_flaresolverr(full, proxy=self._proxy_for(full, proxies))
+                        solved = self._via_flaresolverr(
+                            full, proxy=self._proxy_for_either_scheme(full, proxies))
                         if not is_challenge(solved.text) and not is_blocked(solved.text):
                             return solved
                     except Exception:
@@ -672,7 +701,7 @@ class CloudflareSession(requests.Session):
             # rate-limited → optionally retry through rotating proxies (opt-in)
             # a proxy of the caller is never swapped for a rotated one
             if resp.status_code == 429 and self._proxy_on_429() \
-                    and not self._proxy_for(full, proxies):
+                    and not self._proxy_for_either_scheme(full, proxies):
                 proxied = self._via_proxies(method, url, **kwargs)
                 if proxied is not None:
                     return proxied

@@ -7,6 +7,7 @@ import json
 import os
 import threading
 import time
+import traceback
 from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -317,7 +318,9 @@ def _solver(server):
     # the scheme of the target picks the proxy
     ({}, {"http": "http://10.0.0.1:1", "https": "http://10.0.0.2:2"},
      {"url": "http://10.0.0.1:1"}),
-    ({}, {"https": "http://10.0.0.2:2"}, None),
+    # a browser follows the page to the other scheme, so one proxy is enough
+    ({}, {"https": "http://10.0.0.2:2"}, {"url": "http://10.0.0.2:2"}),
+    ({"HTTPS_PROXY": "http://10.0.0.3:3"}, {}, {"url": "http://10.0.0.3:3"}),
     ({}, {"http": "socks5h://us%40er:p%3Aw@10.0.0.1:1080"},
      {"url": "socks5://10.0.0.1:1080", "username": "us@er", "password": "p:w"}),
     ({}, {"http": "10.0.0.1:3128"}, {"url": "http://10.0.0.1:3128"}),
@@ -445,3 +448,150 @@ def test_flaresolverr_keeps_its_own_timeout(net, monkeypatch):
     session = CloudflareSession(flaresolverr_url=solver.url, timeout=0.1)
     session.proxies = {"http": net["p"].url}
     assert "solved" in session.get("http://site.invalid/").text
+
+
+# -- every path against every proxy source ------------------------------------
+
+def _source(name, session, proxy, monkeypatch):
+    """Set *proxy* in one place; return the request keyword arguments."""
+    if name == "session":
+        session.proxies = {"http": proxy}
+    elif name == "session-other-scheme":
+        session.proxies = {"https": proxy}
+    elif name == "session-all":
+        session.proxies = {"all": proxy}
+    elif name == "session-host":
+        session.proxies = {"http://localhost": proxy}
+    elif name == "request":
+        return {"proxies": {"http": proxy}}
+    elif name == "environment":
+        monkeypatch.setenv("HTTP_PROXY", proxy)
+    else:
+        session.curl_options = {pytest.importorskip("curl_cffi.const").CurlOpt.PROXY: proxy}
+    return {}
+
+
+SOURCES = ["session", "session-other-scheme", "session-all", "session-host", "request",
+           "environment", "curl_options"]
+PATHS = ["requests", "curl_cffi", "requests-redirect", "curl_cffi-redirect", "send", "wayback",
+         "wayback-fallback", "flaresolverr", "flaresolverr-fallback", "browserless", "rotation"]
+
+
+def _cell(path, source):
+    # requests gives an http URL no proxy that is set for https only
+    other_only = source == "session-other-scheme" and path.split("-")[0] in (
+        "requests", "curl_cffi", "send", "rotation")
+    # a prepared request has no per-request proxies of request()
+    return not other_only and not (path == "send" and source == "request")
+
+
+@pytest.mark.parametrize("path, source", [
+    (path, source) for path in PATHS for source in SOURCES if _cell(path, source)])
+def test_no_path_connects_directly(net, servers, monkeypatch, path, source):
+    origin, proxy, service = net["origin"], net["p"], _solver(servers())
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")  # the calls to the solver and browser
+    url = f"http://localhost:{origin.port}/x"
+    kwargs = {}
+    if path.startswith("wayback"):
+        _archive(monkeypatch, origin)
+        _snapshot(proxy, origin=origin)
+    if path.endswith("redirect"):
+        proxy.routes["/x"] = (302, {"Location": "/y"}, "")
+    if path in ("wayback-fallback", "flaresolverr-fallback"):
+        proxy.routes["/x"] = (503, {"cf-mitigated": "challenge"}, "")
+
+    if path.startswith("flaresolverr"):
+        session = CloudflareSession(flaresolverr_url=service.url,
+                                    flaresolverr_fallback=path.endswith("fallback") or None,
+                                    mode="curl_cffi" if path.endswith("fallback") else None)
+    elif path == "browserless":
+        session = CloudflareSession(browserless_url=service.url)
+    elif path.startswith("wayback"):
+        session = CloudflareSession(mode="curl_cffi" if path.endswith("fallback") else "wayback",
+                                    wayback_fallback=True)
+    elif path == "rotation":
+        session = CloudflareSession(mode="requests")
+        monkeypatch.setenv("UNBLOCK_REQUESTS_PROXY_ON_429", "1")
+        monkeypatch.setattr(session, "_via_proxies",
+                            lambda *a, **k: pytest.fail("the proxy was replaced"))
+        proxy.routes["/x"] = (429, {}, "")
+    else:
+        session = CloudflareSession(mode=path.split("-")[0] if path != "send" else "curl_cffi")
+    kwargs = _source(source, session, proxy.url, monkeypatch)
+    # requests sends the live GET of an http page past an https proxy; the fallback
+    # that follows the block must not
+    live_is_direct = source == "session-other-scheme" and path.endswith("-fallback")
+    if live_is_direct:
+        origin.routes["/x"] = proxy.routes.pop("/x")
+
+    if path == "browserless":
+        with pytest.raises(requests.exceptions.ProxyError):
+            session.get(url, timeout=5, **kwargs)
+        assert not service.hits and not proxy.hits
+    elif path == "send":
+        prepared = session.prepare_request(requests.Request("GET", url))
+        session.send(prepared, timeout=5)
+        assert len(proxy.hits) == 1
+    else:
+        session.get(url, timeout=5, **kwargs)
+        if path.startswith("flaresolverr"):
+            sent = [json.loads(hit[3]).get("proxy") for hit in service.hits]
+            assert sent == [{"url": proxy.url}]
+        elif path.startswith("wayback"):
+            assert len(proxy.hits) >= 2
+        else:
+            assert len(proxy.hits) == (2 if path.endswith("redirect") else 1)
+    assert len(origin.hits) == live_is_direct
+
+
+@pytest.mark.parametrize("mode", [None, "requests", "curl_cffi"])
+@pytest.mark.parametrize("status", [302, 307])
+def test_redirect_headers_match_requests(net, mode, status):
+    """``mode=None`` is plain requests: the oracle for what each hop carries."""
+    proxy, origin = net["p"], net["origin"]
+    proxy.routes["/a"] = (status, {"Location": "/b", "Set-Cookie": "seen=1; Path=/"}, "")
+    proxy.routes["/b"] = (status, {"Location": f"http://localhost:{origin.port}/c"}, "")
+    session = requests.Session() if mode is None else CloudflareSession(mode=mode)
+    session.proxies = {"http": proxy.url}
+    session.headers.update({"Cookie": "private=1", "Authorization": "Bearer secret",
+                            "Proxy-Authorization": "Basic c2VjcmV0",
+                            "Content-Type": "application/x-test"})
+    session.post(f"{origin.url}/a", data=b"k=v", timeout=5)
+    hops = [{k.lower(): v for k, v in hit[2].items()} for hit in proxy.hits]
+    first, same_host, other_host = hops
+    assert first["cookie"] == "private=1"
+    for hop in (same_host, other_host):
+        assert "private=1" not in hop.get("cookie", "")
+        assert "proxy-authorization" not in hop
+        assert hop.get("content-type") == ("application/x-test" if status == 307 else None)
+    assert "seen=1" in same_host.get("cookie", "")
+    assert same_host["authorization"] == "Bearer secret"
+    assert "authorization" not in other_host
+    assert not origin.hits
+
+
+@pytest.mark.parametrize("value", [bytes, str])
+@pytest.mark.parametrize("mode", MODES)
+def test_send_and_request_honour_curl_options(net, mode, value):
+    curl = pytest.importorskip("curl_cffi.const")
+    proxy = net["p"].url if value is str else net["p"].url.encode()
+    session = CloudflareSession(mode=mode, curl_options={curl.CurlOpt.PROXY: proxy})
+    session.get(f"{net['origin'].url}/x", timeout=5)
+    assert _route(net) == "p"
+    session.send(session.prepare_request(
+        requests.Request("GET", f"{net['origin'].url}/x")), timeout=5)
+    assert _route(net) == "p"
+
+
+@pytest.mark.parametrize("bad", ["http://user:s3cret@host:notaport",
+                                 "user:s3cret@[bad:1", "http://user:s3cret@:1"])
+@pytest.mark.parametrize("mode", MODES)
+def test_a_bad_proxy_error_hides_the_password(mode, bad):
+    session = CloudflareSession(mode=mode)
+    session.proxies = {"http": bad}
+    try:
+        session.get("http://127.0.0.1:9/", timeout=2)
+    except Exception:
+        assert "s3cret" not in traceback.format_exc()
+    else:
+        pytest.fail("a malformed proxy was accepted")

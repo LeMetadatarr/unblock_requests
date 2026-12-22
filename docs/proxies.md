@@ -1,7 +1,7 @@
 # Proxies
 
 `CloudflareSession` takes a proxy from the same places as `requests.Session`, and applies it in
-every mode. A request with a proxy never goes to the site directly.
+every mode. A request never goes directly to a site that a proxy applies to.
 
 ## Precedence
 
@@ -27,20 +27,41 @@ Keys can be a scheme (`http`, `https`), `all`, or a scheme and a host
 |---|---|
 | `requests` | `requests` itself. |
 | `curl_cffi` | The session picks the proxy and gives it to libcurl. libcurl does not read the environment. |
-| `flaresolverr`, and the FlareSolverr fallback | The proxy goes in the `proxy` field of the solver request. |
-| `browserless` | A GET with a proxy raises `requests.exceptions.ProxyError`. The `/content` call has no proxy field. |
-| `wayback`, and the Wayback fallback | The archive calls use the proxy for the archive URL. If there is none, they use the proxy of the requested URL. |
+| `flaresolverr`, and the FlareSolverr fallback | The proxy goes in the `proxy` field of the solver request. See [Browsers](#browsers). |
+| `browserless` | A GET with a proxy for `http` or `https` raises `requests.exceptions.ProxyError`. The `/content` call has no proxy field. |
+| `wayback`, and the Wayback fallback | The archive calls use the proxy for the archive URL. If there is none, they use the proxy of the requested URL, for either scheme. |
+| `session.send(prepared)` | `requests` itself, with the proxy of `curl_options` when there is one. |
 | Methods other than GET in the solver and browser modes | `requests` itself. |
 
-`curl_options` also sets the proxy in the `requests` mode.
+`curl_options` also sets the proxy in the `requests` mode and in `send()`.
 
 ### Redirects in curl_cffi mode
 
 With a proxy in the session, the request or the environment, the session follows the redirects
-itself, so each hop gets its own proxy, as in `requests`. A redirect to another host does not
-get the `Authorization` header or the cookies of the request. The session refuses a redirect to
+itself, so each hop gets its own proxy, as in `requests`. As in `requests`, a redirect does not carry a `Cookie` or `Proxy-Authorization`
+header that you set, and a redirect to another host does not carry `Authorization`. A redirect
+to another host also drops the `cookies=` of the request. The session refuses a redirect to
 a scheme other than `http` or `https`. One `timeout` covers all the hops (see
 [Timeouts](advanced.md#timeouts)). Without a proxy, libcurl follows the redirects.
+
+## Browsers
+
+A browser loads `http` and `https` addresses for one page, for example after a redirect, and it
+takes only one proxy. The session chooses it for the host that you request:
+
+1. The proxy for the scheme of the requested URL.
+2. If there is none, the proxy for the other scheme. So `session.proxies={"https": P}` also
+   sends an `http://` page through `P`.
+3. When the two schemes have different proxies, the whole page uses the proxy of the requested
+   scheme. The other proxy is not used.
+
+`NO_PROXY` applies to the host that you request. When it removes the proxy, and no other
+setting gives one, the browser gets no proxy and loads all of that page directly, redirects to
+other hosts included. A proxy that is keyed to another host, such as `http://other.example`,
+has the same limit: the browser does not use it. Use a `requests` or `curl_cffi` mode when each
+host needs its own choice.
+
+`browserless` refuses a GET whenever this rule gives a proxy.
 
 ### FlareSolverr
 
@@ -54,8 +75,8 @@ a proxy and the solver is on your own network, add the solver host to `NO_PROXY`
 ## Rotation on a rate limit
 
 `<PREFIX>_PROXY_ON_429` asks for a retry through rotating public proxies (see
-[composition.md](composition.md)). It applies only to a request that has no proxy. A proxy that
-you set is not replaced.
+[composition.md](composition.md)). It applies only to a request that has no proxy for either scheme.
+A proxy that you set is not replaced.
 
 ## `wayback_html`
 
