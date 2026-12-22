@@ -1,5 +1,6 @@
 """A request that carries a credential is never sent to the Wayback Machine."""
 import traceback
+from pathlib import Path
 
 import pytest
 import requests
@@ -96,9 +97,11 @@ SECRET_NAMES = [
     "consumer_key", "token", "access_token", "access_token[]", "data[api.key]", "secret",
     "client_secret", "password", "passwd", "pwd", "auth", "oauth", "credential",
     "credentials", "jwt", "sig", "signature", "X-Amz-Signature", "session", "sid",
-    "session_id", "sessionid", "jsessionid", "X-Api-Key",
+    "session_id", "sessionid", "jsessionid", "X-Api-Key", "pass", "passphrase",
+    "bearer", "APIkey", "XAPIkey", "user_pass",
 ]
-PLAIN_NAMES = ["page", "monkey", "keyboard", "donkey_id", "author", "design", "q", "offset"]
+PLAIN_NAMES = ["page", "monkey", "keyboard", "donkey_id", "author", "design", "q", "offset",
+               "passenger", "compass", "bypass"]
 
 
 @pytest.mark.parametrize("name", SECRET_NAMES)
@@ -118,9 +121,9 @@ def test_a_plain_name_still_reaches_the_archive(sent, name):
 
 
 @pytest.mark.parametrize("path, token", [
-    ("/v1/9f8b7c6d5e4f3a2b1c0d9e8f/feed", "9f8b7c6d5e4f3a2b1c0d9e8f"),
-    ("/123e4567-e89b-12d3-a456-426614174000", "426614174000"),
-    ("/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/getMe", "AAHdqTcvCH1vG"),
+    ("/v1/9f8B7c6D5e4F3a2B1c0D9e8Fq/feed", "9f8B7c6D5e4F3a2B1c0D9e8Fq"),
+    ("/u/AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/getMe", "AAHdqTcvCH1vG"),
+    ("/s/Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MA==", "Zm9vYmFyYmF6"),
 ])
 def test_a_token_in_the_path(sent, path, token):
     with pytest.raises(requests.ConnectionError) as info:
@@ -221,3 +224,18 @@ def test_a_masked_error_keeps_its_message(monkeypatch):
     with pytest.raises(requests.ConnectionError) as info:
         session().get(URL, params={"api_key": KEY})
     assert str(info.value) == f"cannot reach {URL}?api_key=***"
+
+
+PUBLIC_URLS = (Path(__file__).parent / "fixtures" / "public_urls.txt").read_text().split()
+
+
+def test_public_urls_reach_the_archive(sent):
+    """Wiki titles, slugs, release pages, images and hashes are not tokens."""
+    skipped = []
+    for url in PUBLIC_URLS:
+        del sent[:]
+        with pytest.raises(requests.ConnectionError):
+            session().get(url)
+        if not archive(sent):
+            skipped.append(url)
+    assert skipped == []

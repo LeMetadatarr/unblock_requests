@@ -55,10 +55,14 @@ A request with a credential is not sent to the Wayback Machine and, without
 `proxy_secrets`, not through the free proxies. It has URL userinfo, `auth`, a
 cookie that the caller set, or a parameter, header or body field with a secret
 name. Names are split into words at punctuation, digits and capitals, and the
-words `key`, `token`, `secret`, `password`, `auth`, `credential`, `jwt`, `sig`,
-`signature`, `session`, `sid` and the like count. A path segment that looks like
-a random token counts too: a UUID, or a long run of letters and digits. Set
-`private` for a key in the path that does not look random.
+words `key`, `token`, `secret`, `password`, `pass`, `passphrase`, `bearer`,
+`auth`, `credential`, `jwt`, `sig`, `signature`, `session`, `sid` and the like
+count.
+
+The guess for a key in the path is narrow: a segment of 24 or more letters and
+digits, with no separator, with small and capital letters and digits, not only
+hex, in a URL that does not end like an image. A UUID, a hex hash, a JWT or a
+token with `-` or `_` is not found this way. Set `private` for each such key.
 
 The text of an exception that `request()` raises shows the URL with these values
 masked. `exc.request` and `exc.response` keep the real URL, and so does the
