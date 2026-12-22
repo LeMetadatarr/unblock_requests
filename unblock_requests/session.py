@@ -253,9 +253,10 @@ class CloudflareSession(requests.Session):
                                  ``<PREFIX>_BROWSERLESS_TIMEOUT``,
                                  ``<PREFIX>_WAYBACK_FALLBACK``,
                                  ``<PREFIX>_FLARESOLVERR_FALLBACK``.
-        timeout:                 default per-request timeout in seconds. A
-                                 per-request ``timeout`` kwarg wins. ``None``
-                                 leaves the requests default unchanged.
+        timeout:                 default ``timeout`` in seconds for
+                                 ``request()``. A per-request ``timeout``
+                                 wins. ``send()`` and the wayback and solver
+                                 fetches do not use it.
     """
 
     def __init__(self, *, mode: str | None = None,
@@ -548,8 +549,3 @@ class CloudflareSession(requests.Session):
                 if resp is not None:
                     return resp
             raise
-
-
-def make_session(*, env_prefix: str = "UNBLOCK_REQUESTS", **kwargs: Any) -> CloudflareSession:
-    """Build a session whose environment settings belong to one client."""
-    return CloudflareSession(env_prefix=env_prefix, **kwargs)

@@ -41,7 +41,7 @@ inherited: `.headers`, `.params`, `.cookies`, `.mount`,
 | `env_prefix` | `"UNBLOCK_REQUESTS"` | Namespace for env fallbacks. |
 | `curl_options` | `None` | `{CurlOpt: value}` passed to the curl_cffi session the object creates. |
 | `ip_family` | `None` | `"ipv4"` or `"ipv6"` restricts every connection of the session to that family (curl's IP resolve option in `curl_cffi` mode, a source-address adapter in `requests` mode). A pinned session never leaves the family, so the Wayback, FlareSolverr and proxy fallbacks are off, and the `wayback`, `flaresolverr` and `browserless` modes raise `ValueError`. In `curl_cffi` mode the connection is bound to the family's wildcard address (`CURLOPT_INTERFACE` `host!0.0.0.0` / `host!::`), so the kernel refuses a target of the other family however its literal is written (decimal, hex, short or mapped forms) and also for redirects; only `http` and `https` are accepted, redirects included. Redirects are followed by libcurl as for an unpinned session. One gap: libcurl cannot make an IPv6 socket v6-only, so on an `ipv6` pin a v4-mapped literal (`::ffff:a.b.c.d`) as a redirect target can reach IPv4; a mapped literal in the request URL itself is refused. In `requests` mode the adapter binds the same way and sets `IPV6_V6ONLY` on IPv6 sockets. |
-| `timeout` | `None` | Default per-request timeout in seconds. A per-request `timeout` kwarg wins. `None` leaves the requests default unchanged. |
+| `timeout` | `None` | Default `timeout` in seconds for `request()` and the method shortcuts. A per-request `timeout` wins, and `timeout=None` on a request disables it. `session.send(prepared)` and the Wayback and solver fetches do not use it. In `curl_cffi` mode it caps the whole transfer. See [Timeouts](advanced.md#timeouts). |
 
 ### Mode resolution (explicit, then env, then auto)
 
@@ -92,12 +92,6 @@ proxy reaches the headless browser. See [composition.md](composition.md).
 
 ## Module-level helpers
 
-### `make_session(*, env_prefix="UNBLOCK_REQUESTS", **kwargs) -> CloudflareSession`
-
-Build a `CloudflareSession` for one scraper client. `env_prefix` sets the
-environment namespace. The remaining keyword arguments pass to
-`CloudflareSession`, including the optional default `timeout`.
-
 ### `wayback_html(url, *, timeout=30.0, headers=None) -> str | None`
 
 The latest Internet Archive snapshot of `url` as raw HTML, the unrewritten
@@ -132,7 +126,6 @@ fallback, and exposed for your own checks.
 ```python
 from unblock_requests import (
     CloudflareSession, Session,        # Session is an alias
-    make_session,
     wayback_html, is_challenge, is_blocked, wayback_raw_url,
     __version__,
 )

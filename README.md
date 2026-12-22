@@ -64,22 +64,6 @@ should survive a site tightening its anti-bot defenses without silently
 returning blocked pages. The fast path stays unaffected. The solver runs per
 blocked request, not per request.
 
-## Shared scraper sessions
-
-Scraper clients can share session construction through `make_session`. Each
-client gets its own environment namespace and an optional default timeout. A
-timeout on an individual request wins over the default.
-
-```python
-from unblock_requests import make_session
-
-session = make_session(env_prefix="RADIOSOMA", timeout=30)
-response = session.get("https://somafm.com/channels.xml")
-```
-
-The factory returns a `CloudflareSession`. Existing direct construction stays
-unchanged.
-
 ## Composing with anon_requests
 
 `unblock_requests` (anti-bot) and `anon_requests` (IP rotation) solve
