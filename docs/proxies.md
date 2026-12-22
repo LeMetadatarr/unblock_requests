@@ -1,7 +1,15 @@
 # Proxies
 
 `CloudflareSession` takes a proxy from the same places as `requests.Session`, and applies it in
-every mode. A request never goes directly to a site that a proxy applies to.
+every mode. A request never goes directly to a site that a proxy applies to. These cases
+are the limits:
+
+- In the browser modes, `NO_PROXY`, or a proxy keyed to another host, can leave the requested host without a proxy.
+  The browser then connects directly, also to the hosts that a redirect leads to. See
+  [Browsers](#browsers).
+- In the `requests` and `curl_cffi` modes, an `http://` page with only an `"https"` proxy goes
+  direct, as in `requests`.
+- The `requests` mode does not honour `curl_options={CurlOpt.PRE_PROXY: ...}`.
 
 ## Precedence
 
