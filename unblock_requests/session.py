@@ -3,6 +3,7 @@ import io
 import os
 import threading
 from http.cookiejar import CookieJar
+from importlib import metadata
 from typing import Any, Iterable
 
 import requests
@@ -25,6 +26,18 @@ _WAYBACK_AVAILABLE_API = "https://archive.org/wayback/available"
 _VALID_MODES = {"requests", "curl_cffi", "wayback", "flaresolverr", "browserless"}
 
 _DIRECT_MODES = {"requests", "curl_cffi"}
+
+
+def _warn_fallback(error: ImportError) -> None:
+    """Warn when an installed ``curl_cffi`` cannot be used."""
+    if isinstance(error, ModuleNotFoundError) and error.name == "curl_cffi":
+        return  # not installed: requests is the expected way
+    try:
+        version = metadata.version("curl_cffi")
+    except metadata.PackageNotFoundError:
+        return
+    LOG.warning("curl_cffi %s cannot be used (%s): the request goes out with requests, "
+                "without the browser fingerprint", version, error)
 
 
 class _Hop(threading.local):
@@ -149,6 +162,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
             self.mount("http://", adapter)
         self._own_adapters = list(self.adapters.values())
         self._adapter_warned = False
+        self._fallback_warned = False
         self._beyond_warned: set = set()
         self.cf_mode = mode.lower() if mode else None
         self.flaresolverr_url = flaresolverr_url
@@ -456,7 +470,12 @@ class CloudflareSession(_CurlFetch, requests.Session):
                 try:
                     self._warn_unused_adapter(full)
                     resp = self._via_curl(method, url, **kwargs)
-                except ImportError:
+                except ImportError as error:
+                    if self._curl is not None:
+                        raise  # curl_cffi works: a response hook of the program raised
+                    if not self._fallback_warned:
+                        self._fallback_warned = True
+                        _warn_fallback(error)
                     resp = super().request(method, url, **kwargs)  # curl_cffi absent
             else:
                 resp = super().request(method, url, **kwargs)

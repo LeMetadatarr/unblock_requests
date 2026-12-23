@@ -65,7 +65,7 @@ def test_no_warning_without_curl_cffi(monkeypatch, caplog):
     s = session(monkeypatch)
 
     def absent(*args, **kwargs):
-        raise ImportError("curl_cffi")
+        raise ModuleNotFoundError("No module named 'curl_cffi'", name="curl_cffi")
 
     monkeypatch.setattr(s, "_curl_session", absent)
     monkeypatch.setattr(s, "_via_curl", absent)

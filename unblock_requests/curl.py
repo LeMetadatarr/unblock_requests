@@ -121,6 +121,18 @@ _OPTIONS = frozenset({"params", "data", "headers", "cookies", "files", "auth", "
                       "allow_redirects", "proxies", "hooks", "stream", "verify", "cert", "json"})
 
 
+def _require_target(target: str) -> None:
+    """``ImportError``, so that requests sends, when curl_cffi does not know *target*."""
+    from curl_cffi import Curl  # type: ignore[import]
+    from curl_cffi.requests.impersonate import normalize_browser_type  # type: ignore[import]
+    probe = Curl()
+    try:
+        if probe.impersonate(normalize_browser_type(target)) != 0:
+            raise ImportError(f"it does not know the impersonate target {target}")
+    finally:
+        probe.close()
+
+
 def _header_value(value: Any) -> Any:
     """*value* as ``requests`` takes it; curl_cffi also takes numbers and
     leading spaces."""
@@ -141,10 +153,18 @@ class _CurlFetch:
             curl = self._curl  # one look: close() of another thread does not wait
             if curl is not None:
                 return curl
+            from curl_cffi import __version__ as version  # type: ignore[import]
             from curl_cffi import requests as cffi  # type: ignore[import]
-            from curl_cffi.const import CurlIpResolve, CurlOpt  # type: ignore[import]
+            from curl_cffi.const import CurlOpt  # type: ignore[import]
+            release = tuple(int(part) for part in version.split(".")[:2])
+            if release < (0, 9):
+                raise ImportError("curl_cffi 0.9.0 or later is needed")
+            if release < (0, 11) and self.impersonate:
+                _require_target(self.impersonate)
             options = dict(self.curl_options or {})
             if self.ip_family:
+                # older releases do not have it, so only a pinned session asks
+                from curl_cffi.const import CurlIpResolve  # type: ignore[import]
                 v4 = self.ip_family == "ipv4"
                 # Name resolution is restricted by IPRESOLVE; the local bind makes
                 # the kernel refuse any connection of the other family, whatever
