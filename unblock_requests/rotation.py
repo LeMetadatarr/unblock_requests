@@ -19,9 +19,10 @@ def fetch(method: str, url: str, *, headers: dict, tries: int, send: dict) -> Re
     try:
         rps = RotatingProxySession(proxy_type=ProxyType.SOCKS5, validate=True,
                                    session_factory=requests.Session)
-    except TypeError:  # before 1.0 it has no session_factory
+        rps.headers.update(headers)
+    except (TypeError, AttributeError):  # before 1.0.2a1: no session_factory or headers
         LOG.warning("429 not retried through proxies: the installed anon_requests "
-                    "is too old, install anon_requests>=2.0.0a1")
+                    "is too old, install anon_requests>=1.0.2a1")
         return None
     except Exception as error:
         # the type only: the text of a proxy error can quote its password
@@ -29,7 +30,6 @@ def fetch(method: str, url: str, *, headers: dict, tries: int, send: dict) -> Re
                     type(error).__name__)
         return None
     try:
-        rps.headers.update(headers)
         for _ in range(max(1, tries)):
             try:
                 r = rps.request(method, url, **send)

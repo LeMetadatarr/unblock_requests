@@ -104,7 +104,7 @@ An invalid `mode` raises `ValueError`.
 | `<PREFIX>_BROWSERLESS_TIMEOUT` | `browserless_timeout_ms` (ms) |
 | `<PREFIX>_WAYBACK_FALLBACK` | `wayback_fallback` (`1/true/yes/on`) |
 | `<PREFIX>_PROXY_ON_429` | retry through rotating proxies (`anon_requests`) on HTTP 429 (`1/true/yes/on`) |
-| `<PREFIX>_PROXY_RETRIES` | proxied requests on a 429 (default 5). With `anon_requests` 2.0 each one tries up to 10 proxies |
+| `<PREFIX>_PROXY_RETRIES` | proxied requests on a 429 (default 5). With `anon_requests` 1.0.2a1 or newer each one tries up to 10 proxies |
 
 ### What `request()` returns
 

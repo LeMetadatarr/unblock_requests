@@ -11,11 +11,12 @@ from requests.utils import select_proxy
 from unblock_requests import browserless, flaresolverr, rotation
 from unblock_requests.base import LOG, _DEFAULT_HEADERS, _full_url, _make_response
 from unblock_requests.credentials import (_COOKIE_NAME, _COOKIE_VALUE, _PUBLIC_COOKIES,
-                                          _body_has_secret, _has_secret, _scrub)
+                                          _body_has_secret, _has_secret, _scrub,
+                                          is_secret_name, redact_url_secrets)  # noqa: F401
 from unblock_requests.curl import _CurlFetch
 from unblock_requests.detection import _block_page, _html, is_blocked, is_challenge
 from unblock_requests.ip_family import _SOURCE_ADDRESSES, _FamilyAdapter
-from unblock_requests.wayback import wayback_html
+from unblock_requests.wayback import wayback_html, wayback_raw_url  # noqa: F401
 
 # wayback_html reads the endpoint here, where callers patch it
 _WAYBACK_AVAILABLE_API = "http://archive.org/wayback/available"
