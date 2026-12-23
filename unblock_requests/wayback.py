@@ -23,7 +23,9 @@ def wayback_raw_url(snapshot_url: str) -> str:
 class _Snapshot(str):
     """The HTML of a snapshot, with the address and the date of the copy."""
 
-    def __new__(cls, html: str, archive_url: str, archive_timestamp: str | None):
+    # pickle and copy call this with the HTML only, and then restore the marks
+    def __new__(cls, html: str, archive_url: str | None = None,
+                archive_timestamp: str | None = None):
         page = super().__new__(cls, html)
         page.archive_url, page.archive_timestamp = archive_url, archive_timestamp
         return page

@@ -134,7 +134,8 @@ Always a real `requests.Response`:
 
 Each reply has `archive_url` and `archive_timestamp`. On a copy from the Wayback
 Machine they are the address of the snapshot and its date, `YYYYMMDDhhmmss`. On
-a live reply both are `None`. A pickled `Response` does not keep them.
+a live reply both are `None`. A pickled `Response` has no `archive_url`, so read
+it with `getattr(resp, "archive_url", None)` there.
 
 ### Proxies
 
