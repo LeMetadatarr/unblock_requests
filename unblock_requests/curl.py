@@ -120,7 +120,10 @@ class _CurlFetch:
             full, dict(per_request), None, None, None)["proxies"]
         configured = (any(per_request.values()) or any(self.proxies.values())
                       or (self.trust_env and any(k != "no" for k in getproxies())))
-        cr = self._follow_redirects(method, url, proxies if configured else {}, send)
+        if send.get("allow_redirects") == "safe" and not configured:
+            cr = self._curl_request(method, url, "", **send)  # libcurl has this check
+        else:
+            cr = self._follow_redirects(method, url, proxies if configured else {}, send)
         resp = _make_response(
             cr.url, content=b"" if "stream" in send else cr.content,
             status=cr.status_code, headers=dict(cr.headers),
@@ -156,6 +159,9 @@ class _CurlFetch:
         sent = CaseInsensitiveDict(self.headers)
         sent.update(send.get("headers") or {})
         first_host, host = urlsplit(url).hostname, sent.get("Host")
+        proxied = bool(proxies)
+        if isinstance(send.get("data"), io.BytesIO):
+            send["data"] = send["data"].read()  # a 307 or 308 sends it again
         start = time.monotonic()
         for hop in range(self.max_redirects + 1):
             kwargs = dict(send)
@@ -178,8 +184,7 @@ class _CurlFetch:
                 raise requests.exceptions.ProxyError(f"no proxy for {url}: nothing was sent")
             prepared = requests.Request(method, url,
                                         headers={"Host": host} if host else {}).prepare()
-            # a Cookie header of the caller replaces the jar, as in requests
-            if jar and (hop or not sent.get("Cookie")):
+            if jar:
                 cookies = jar
                 if urlsplit(url).hostname != first_host:
                     # a cookie without a domain belongs to the host of the request
@@ -189,8 +194,11 @@ class _CurlFetch:
                             cookies.set_cookie(cookie)
                 value = get_cookie_header(cookies, prepared)
                 if value:
+                    headers = CaseInsensitiveDict(self.headers)
+                    headers.update(send.get("headers") or {})
+                    own = headers.get("Cookie")
                     headers = CaseInsensitiveDict(send.get("headers") or {})
-                    headers["Cookie"] = value
+                    headers["Cookie"] = f"{own}; {value}" if own else value
                     kwargs["headers"] = dict(headers)
             cr = self._curl_request(method, url, proxy, allow_redirects=False, **kwargs)
             if "set-cookie" in cr.headers:
@@ -207,7 +215,10 @@ class _CurlFetch:
                 raise requests.exceptions.InvalidSchema(f"redirect to {target} refused")
             self._refuse_mapped_literal(target)
             # the headers that requests does not carry over a redirect
-            drop = ["Cookie", "Proxy-Authorization"]
+            drop = ["Proxy-Authorization"]
+            # without a proxy, a Cookie header of the caller stays on its host
+            if proxied or urlsplit(target).hostname != urlsplit(url).hostname:
+                drop.append("Cookie")
             if cr.status_code not in (307, 308):
                 if (cr.status_code == 301 and method.upper() == "POST") \
                         or (cr.status_code != 301 and method.upper() != "HEAD"):
@@ -222,7 +233,7 @@ class _CurlFetch:
             headers = CaseInsensitiveDict(send.get("headers") or {})
             for name in drop:
                 headers.pop(name, None)
-                if name in self._curl_session().headers:
+                if name in self._curl_session().headers or name in self.headers:
                     headers[name] = None  # no value: the session's header is not sent
             send["headers"] = dict(headers)
             url = target
