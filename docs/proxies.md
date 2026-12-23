@@ -60,7 +60,9 @@ The mode sends the cookies of `session.cookies` by their domain, path, secure fl
 and `session.cookies` keeps the cookies of each reply. A cookie without a domain goes to the
 first host of a request and not to another host after a redirect. A reply that sets or deletes
 its name for such a host and the same path removes it. When the jar holds a name more than
-once, `session.cookies[name]` and `.get(name)` give the cookie without a domain. It does not reach a host name without a dot, such as
+once, `session.cookies[name]` and `.get(name)` give the one that the program set, with or without
+a domain. They raise `CookieConflictError` when two hosts set the name and the program set none,
+and when the program set it two times, as in `requests` mode. It does not reach a host name without a dot, such as
 `localhost`, and libcurl counts loopback as a secure context.
 
 ## Browsers
