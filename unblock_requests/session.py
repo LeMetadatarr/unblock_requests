@@ -471,6 +471,8 @@ class CloudflareSession(_CurlFetch, requests.Session):
                     self._warn_unused_adapter(full)
                     resp = self._via_curl(method, url, **kwargs)
                 except ImportError as error:
+                    if self._curl is not None:
+                        raise  # curl_cffi works: a response hook of the program raised
                     if not self._fallback_warned:
                         self._fallback_warned = True
                         _warn_fallback(error)

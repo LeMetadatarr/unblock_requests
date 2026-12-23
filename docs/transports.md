@@ -30,7 +30,10 @@ session falls back to plain `requests`. It does the same for a release before
 0.9.0, which sends credentials to the host of a redirect. When an installed
 `curl_cffi` cannot be used, the session logs one warning that names its version.
 With `ip_family`, a release before 0.11.0 cannot be used. `impersonate` accepts any curl_cffi
-target (`chrome`, `chrome124`, `safari`, and others).
+target (`chrome`, `chrome124`, `safari`, and others). A release before 0.11.0 that does not know
+the target also cannot be used; a later release raises an error for it.
+
+With a release up to and including 0.11.0, a stalled stream can take longer than the time limit.
 
 ### Request options
 
