@@ -1,5 +1,37 @@
 # Changelog
 
+## [1.2.1a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.2.1a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.2.0a1...1.2.1a1)
+
+**Merged pull requests:**
+
+- fix: send session.cookies in curl\_cffi mode and keep the cookies of replies there [\#62](https://github.com/LeMetadatarr/unblock_requests/pull/62) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [1.2.0a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.2.0a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.1.4a1...1.2.0a1)
+
+**Merged pull requests:**
+
+- feat: mark archived replies and give the archive its own timeout [\#60](https://github.com/LeMetadatarr/unblock_requests/pull/60) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [1.1.4a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.1.4a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.1.3a1...1.1.4a1)
+
+**Merged pull requests:**
+
+- fix: ask the Wayback Machine over https [\#58](https://github.com/LeMetadatarr/unblock_requests/pull/58) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [1.1.3a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.1.3a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.1.2a1...1.1.3a1)
+
+**Merged pull requests:**
+
+- fix: warn when curl\_cffi mode leaves a mounted adapter unused [\#59](https://github.com/LeMetadatarr/unblock_requests/pull/59) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.1.2a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.1.2a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.1.1a2...1.1.2a1)

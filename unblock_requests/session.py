@@ -1,26 +1,28 @@
 """The ``CloudflareSession`` drop-in, which chooses how to fetch each request."""
 import io
 import os
+import threading
 from http.cookiejar import CookieJar
 from importlib import metadata
 from typing import Any, Iterable
 
 import requests
+from requests.cookies import RequestsCookieJar
 from requests.models import PreparedRequest, Response
 from requests.utils import select_proxy
 
 from unblock_requests import browserless, flaresolverr, rotation
-from unblock_requests.base import LOG, _DEFAULT_HEADERS, _full_url, _make_response
+from unblock_requests.base import LOG, SessionJar, _DEFAULT_HEADERS, _full_url, _make_response
 from unblock_requests.credentials import (_COOKIE_NAME, _COOKIE_VALUE, _PUBLIC_COOKIES,
                                           _body_has_secret, _has_secret, _scrub,
                                           is_secret_name, redact_url_secrets)  # noqa: F401
 from unblock_requests.curl import _CurlFetch
 from unblock_requests.detection import _block_page, _html, is_blocked, is_challenge
 from unblock_requests.ip_family import _SOURCE_ADDRESSES, _FamilyAdapter
-from unblock_requests.wayback import wayback_html, wayback_raw_url  # noqa: F401
+from unblock_requests.wayback import _Snapshot, wayback_html, wayback_raw_url  # noqa: F401
 
 # wayback_html reads the endpoint here, where callers patch it
-_WAYBACK_AVAILABLE_API = "http://archive.org/wayback/available"
+_WAYBACK_AVAILABLE_API = "https://archive.org/wayback/available"
 _VALID_MODES = {"requests", "curl_cffi", "wayback", "flaresolverr", "browserless"}
 
 _DIRECT_MODES = {"requests", "curl_cffi"}
@@ -36,6 +38,31 @@ def _warn_fallback(error: ImportError) -> None:
         return
     LOG.warning("curl_cffi %s cannot be used (%s): the request goes out with requests, "
                 "without the browser fingerprint", version, error)
+
+
+class _Hop(threading.local):
+    """The request of this thread, as the cookie jar of curl_cffi sees it."""
+
+    def __init__(self) -> None:
+        self.foreign = False  # a redirect has led to another host than the first
+        self.sent: dict = {}  # cookies without a domain that went out, name -> host
+        self.added: list = []  # keys that curl_cffi before 0.16 added to the jar
+
+
+# name an archived copy also where the attributes are lost: pickle and copy
+_ARCHIVE_URL_HEADER = "X-Unblock-Archive-Url"
+_ARCHIVE_TIMESTAMP_HEADER = "X-Unblock-Archive-Timestamp"
+
+
+def _mark_live(resp: Response) -> Response:
+    """Give a reply and its history the archive marks, ``None`` and no header
+    unless the archive set them."""
+    for reply in (*resp.history, resp):
+        if vars(reply).setdefault("archive_url", None) is None:
+            reply.headers.pop(_ARCHIVE_URL_HEADER, None)  # only the archive sets it
+            reply.headers.pop(_ARCHIVE_TIMESTAMP_HEADER, None)
+        vars(reply).setdefault("archive_timestamp", None)
+    return resp
 
 
 def _truthy(value: str | None) -> bool:
@@ -58,6 +85,8 @@ class CloudflareSession(_CurlFetch, requests.Session):
         browserless_timeout_ms:  per-request render timeout (default 60000).
         wayback_fallback:        fall back to the Wayback Machine when a live
                                  GET is blocked. ``None`` → read the env flag.
+        wayback_timeout:         timeout in seconds of each request to the
+                                 archive. ``None`` → 30.
         flaresolverr_fallback:   keep the fast (curl_cffi) path, but escalate a
                                  blocked GET (challenge / 403 / 503) to a one-off
                                  FlareSolverr solve. Needs ``flaresolverr_url``.
@@ -108,6 +137,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
                  browserless_url: str | None = None,
                  browserless_timeout_ms: int | None = None,
                  wayback_fallback: bool | None = None,
+                 wayback_timeout: float | None = None,
                  flaresolverr_fallback: bool | None = None,
                  impersonate: str = "chrome",
                  env_prefix: str = "UNBLOCK_REQUESTS",
@@ -138,6 +168,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
         self.browserless_url = browserless_url
         self.browserless_timeout_ms = browserless_timeout_ms
         self.wayback_fallback = wayback_fallback
+        self.wayback_timeout = wayback_timeout
         self.flaresolverr_fallback = flaresolverr_fallback
         self.impersonate = impersonate
         self.secret_names = frozenset(n.lower() for n in secret_names)
@@ -147,6 +178,9 @@ class CloudflareSession(_CurlFetch, requests.Session):
         self.timeout = timeout
         self.headers.update(_DEFAULT_HEADERS)
         self._curl: Any = None
+        self._curl_lock = threading.Lock()
+        self._hop = _Hop()
+        self.cookies = SessionJar()
 
     #: ``anon_requests`` sets it on a session that must send nothing without a proxy
     _anon_guarded = False
@@ -293,7 +327,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
         return flaresolverr.fetch(
             url, endpoint=self._fs_url() or "http://localhost:8191",
             timeout_ms=self._fs_timeout(), proxy=proxy,
-            jar=self.cookies if self._curl is None else self._curl.cookies)
+            jar=self.cookies)
 
     def _via_browserless(self, url: str) -> Response:
         # "networkidle2" never settles on ad/CF-heavy pages and 408s; default to
@@ -329,7 +363,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
         own = self._curl_option_proxy()
         if own:
             kwargs["proxies"] = {"http": own, "https": own}
-        return super().send(request, **kwargs)
+        return _mark_live(super().send(request, **kwargs))
 
     def _warn_unused_adapter(self, url: str) -> None:
         """Say once that curl_cffi leaves the caller's adapter for *url* unused."""
@@ -355,10 +389,19 @@ class CloudflareSession(_CurlFetch, requests.Session):
                 return session.get(archive_url, verify=verify,
                                    proxies={"all": proxy} if proxy else None, **kwargs)
 
-        html = wayback_html(url, headers=dict(self.headers), get=get)
+        html = wayback_html(url, headers=dict(self.headers), get=get,
+                            timeout=30.0 if self.wayback_timeout is None
+                            else self.wayback_timeout)
         if html is None:
             return None
-        return _make_response(url, content=html.encode("utf-8"))
+        resp = _make_response(url, content=html.encode("utf-8"))
+        if isinstance(html, _Snapshot):
+            resp.archive_url = html.archive_url
+            resp.archive_timestamp = html.archive_timestamp
+            resp.headers[_ARCHIVE_URL_HEADER] = html.archive_url
+            if html.archive_timestamp:
+                resp.headers[_ARCHIVE_TIMESTAMP_HEADER] = html.archive_timestamp
+        return resp
 
     def request(self, method: str, url: str, *, private: bool = False,
                 **kwargs) -> Response:  # type: ignore[override]
@@ -371,12 +414,14 @@ class CloudflareSession(_CurlFetch, requests.Session):
             stream = kwargs.get("stream")
             if (self.stream if stream is None else stream) and resp.raw is None:
                 resp.raw = io.BytesIO(resp.content)  # a solver or archive page
-            return resp
+            return _mark_live(resp)
         except Exception as exc:
             _scrub(exc, self.secret_names, private, secret)
             raise
 
     def _dispatch(self, method: str, url: str, secret: bool, **kwargs) -> Response:
+        if type(self.cookies) is RequestsCookieJar:  # one that the program assigned
+            self.cookies.__class__ = SessionJar
         if self.timeout is not None:
             kwargs.setdefault("timeout", self.timeout)
         mode = self._resolved_mode()
@@ -447,5 +492,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
             if is_get and not secret and self._do_wayback_fallback():
                 resp = self._via_wayback(full, proxies)
                 if resp is not None:
+                    LOG.warning("the live request failed, so an archived page answers "
+                                "for %s", redact_url_secrets(full, self.secret_names))
                     return resp
             raise

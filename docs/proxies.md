@@ -49,9 +49,21 @@ Keys can be a scheme (`http`, `https`), `all`, or a scheme and a host
 With a proxy in the session, the request or the environment, the session follows the redirects
 itself, so each hop gets its own proxy, as in `requests`. As in `requests`, a redirect does not carry a `Cookie` or `Proxy-Authorization`
 header that you set, and a redirect to another host does not carry `Authorization`. A redirect
-to another host also drops the `cookies=` of the request. The session refuses a redirect to
+to another host also drops the `cookies=` of the request, and gives a `Host` header that you
+set the host of the target. The session refuses a redirect to
 a scheme other than `http` or `https`. One `timeout` covers all the hops (see
 [Timeouts](advanced.md#timeouts)). Without a proxy, libcurl follows the redirects.
+
+### Cookies in curl_cffi mode
+
+The mode sends the cookies of `session.cookies` by their domain, path, secure flag and expiry,
+and `session.cookies` keeps the cookies of each reply. A cookie without a domain goes to the
+first host of a request and not to another host after a redirect. A reply that sets or deletes
+its name for such a host and the same path removes it. When the jar holds a name more than
+once, `session.cookies[name]` and `.get(name)` give the one that the program set, with or without
+a domain. They raise `CookieConflictError` when two hosts set the name and the program set none,
+and when the program set it two times, as in `requests` mode. It does not reach a host name without a dot, such as
+`localhost`, and libcurl counts loopback as a secure context.
 
 ## Browsers
 
