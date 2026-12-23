@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.1a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.1.1a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.1.0a1...1.1.1a1)
+
+**Merged pull requests:**
+
+- fix: require anon\_requests 2.0 and log why the 429 retry cannot start [\#53](https://github.com/LeMetadatarr/unblock_requests/pull/53) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.1.0a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.1.0a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.0.0a1...1.1.0a1)
