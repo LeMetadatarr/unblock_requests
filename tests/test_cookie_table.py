@@ -214,3 +214,18 @@ def test_a_cookie_set_during_a_request_stays(server):
     session._curl_request = set_meanwhile
     session.get(server.url("bank.test", "/a"), timeout=5)
     assert session.cookies.get("sid") == "MINE"
+
+
+def test_no_thread_gets_a_curl_session_without_the_jar(monkeypatch):
+    """Threads share the curl session, so it is complete before they can see it."""
+    from unblock_requests.curl_cookies import SessionCookies
+    session = CloudflareSession(mode="curl_cffi")
+    real, seen = SessionCookies.__init__, []
+
+    def build(jar, owner):
+        seen.append(owner._curl)  # what another thread finds at this moment
+        real(jar, owner)
+
+    monkeypatch.setattr(SessionCookies, "__init__", build)
+    session._curl_session()
+    assert seen == [None]
