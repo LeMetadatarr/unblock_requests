@@ -28,7 +28,7 @@ handshake, which clears Cloudflare's passive, non-JS bot checks. It requires
 `pip install unblock_requests[stealth]`. If `curl_cffi` is not importable, the
 session falls back to plain `requests`. It does the same for a release before
 0.9.0, which sends credentials to the host of a redirect. When an installed
-`curl_cffi` cannot be used, the session logs a warning that names its version.
+`curl_cffi` cannot be used, the session logs one warning that names its version.
 With `ip_family`, a release before 0.11.0 cannot be used. `impersonate` accepts any curl_cffi
 target (`chrome`, `chrome124`, `safari`, and others).
 

@@ -162,6 +162,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
             self.mount("http://", adapter)
         self._own_adapters = list(self.adapters.values())
         self._adapter_warned = False
+        self._fallback_warned = False
         self.cf_mode = mode.lower() if mode else None
         self.flaresolverr_url = flaresolverr_url
         self.flaresolverr_timeout_ms = flaresolverr_timeout_ms
@@ -456,7 +457,9 @@ class CloudflareSession(_CurlFetch, requests.Session):
                     self._warn_unused_adapter(full)
                     resp = self._via_curl(method, url, **kwargs)
                 except ImportError as error:
-                    _warn_fallback(error)
+                    if not self._fallback_warned:
+                        self._fallback_warned = True
+                        _warn_fallback(error)
                     resp = super().request(method, url, **kwargs)  # curl_cffi absent
             else:
                 resp = super().request(method, url, **kwargs)
