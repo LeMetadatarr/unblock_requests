@@ -102,6 +102,24 @@ def test_a_page_is_returned(solver, page, status):
     assert (response.text, response.status_code) == (page, status)
 
 
+def as_text(body):
+    """How the browser of the solver shows a reply that is not HTML."""
+    return ('<html><head></head><body><pre style="word-wrap: break-word; white-space: pre-wrap;">'
+            f"{body}</pre></body></html>")
+
+
+@pytest.mark.parametrize("body", [
+    "User-agent: *\n# 403 forbidden pages\nDisallow: /private\n",
+    "id,title\n1,Access Denied\n",
+    '{"t": "Access Denied"}\n{"t": "b"}\n',
+    'callback({"title": "Access Denied"});',
+    "Access Denied",
+], ids=["robots", "csv", "json-lines", "jsonp", "text"])
+def test_a_reply_that_is_not_html_is_returned(solver, body):
+    solver.page = as_text(body)
+    assert session().get(URL).text == as_text(body)
+
+
 def test_text_in_a_pre_that_is_not_json_is_judged(solver):
     solver.page = "<html><body><pre>403 Forbidden</pre></body></html>"
     with pytest.raises(RuntimeError, match="bot challenge served"):

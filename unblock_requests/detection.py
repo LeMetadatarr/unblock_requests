@@ -165,13 +165,17 @@ def _html(resp: Response) -> bool:
     return not content_type or "html" in content_type
 
 
-# how a browser shows a JSON reply
+# how a browser shows a reply that is not HTML; a page of HTML does not start so
+_TEXT_VIEW = re.compile(r"""<body[^<>]*>\s*<pre\s+style\s*=\s*["']word-wrap""", re.IGNORECASE)
+# how a browser can show a JSON reply
 _PRE_BODY = re.compile(r"<body[^<>]*>\s*<pre[^<>]*>([^<]*)</pre>", re.IGNORECASE)
 
 
 def _solver_blocked(text: str) -> bool:
-    """Whether the page that a solver gives is a challenge or block page. A JSON
-    reply is not one, as in the other modes."""
+    """Whether the page that a solver gives is a challenge or block page. A reply
+    that is not HTML is not one. The other modes leave a JSON reply alone too."""
+    if _TEXT_VIEW.search(text):
+        return False
     shown = _PRE_BODY.search(text)
     if shown and (body := html.unescape(shown[1]).strip()).startswith(("{", "[")):
         try:

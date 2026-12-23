@@ -73,7 +73,8 @@ On a **GET**:
 - In `flaresolverr` mode the solved page is checked too. The free proxies (on a 429) and the
   Wayback fallback run first, if enabled. Then `RuntimeError("bot challenge served")` is
   raised. `error.response` holds the solved page, for a page that the check takes for a block
-  by mistake. A JSON reply that the browser shows as a page is not judged.
+  by mistake. A reply that is not HTML, such as JSON, CSV or `robots.txt`, is not judged:
+  the browser shows it as text in one `<pre>`.
 - An ordinary 4xx/5xx that is neither is returned. The library never masks a genuine 404.
 
 ```python
