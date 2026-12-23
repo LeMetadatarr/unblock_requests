@@ -40,20 +40,27 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def answer(self):
-        length = int(self.headers.get("Content-Length") or 0)
-        body = self.rfile.read(length)
+        if self.headers.get("Transfer-Encoding") == "chunked":
+            body = b""
+            while size := int(self.rfile.readline(), 16):
+                body += self.rfile.read(size + 2)[:-2]
+            self.rfile.readline()
+        else:
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         url = urlsplit(self.path)
         sent = {k: self.headers[k] for k in SEEN if self.headers[k] is not None}
         if "multipart" in sent.get("content-type", ""):
             boundary = sent["content-type"].split("boundary=")[1]
             body = body.replace(boundary.encode(), b"B")
             sent["content-type"] = "multipart/form-data"
+        if sent.get("authorization", "").startswith("Digest"):
+            sent["authorization"] = "Digest"  # its nonces differ on each run
         host = (self.headers["Host"] or "").split(":")[0]
         self.server.seen.append((self.command, host, url.path, url.query, sent, body))
         status, headers = 200, {}
         if url.path.startswith("/to/"):
             status, headers = int(url.query or 302), {"Location": url.path[4:]}
-        elif url.path == "/digest" and not sent.get("authorization", "").startswith("Digest"):
+        elif url.path == "/digest" and sent.get("authorization") != "Digest":
             status = 401
             headers = {"WWW-Authenticate": 'Digest realm="r", nonce="n", qop="auth"'}
         self.send_response(status)
@@ -183,7 +190,8 @@ TABLE = {
     "cookies": plain(cookies={"c": "1"}),
     "auth-tuple": plain(auth=("u", "p")),
     "auth-object": plain(auth=Key()),
-    "auth-digest": plain(path="/digest", auth=HTTPDigestAuth("u", "p")),
+    "auth-digest": lambda s, web, m, t: s.get(web.url + "/digest", timeout=5,
+                                              auth=HTTPDigestAuth("u", "p")),
     "auth-in-url": lambda s, web, m, t: s.get(web.url.replace("//", "//u:p@") + "/x", timeout=5),
     "session-auth": attribute("auth", ("u", "p")),
     "netrc": netrc,

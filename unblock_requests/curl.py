@@ -167,8 +167,9 @@ class _CurlFetch:
 
     def _beyond_curl(self, prepared: PreparedRequest, kwargs: dict, verify: Any) -> str | None:
         """What of this request curl_cffi cannot do, or ``None``."""
-        own_hooks = merge_hooks(kwargs.get("hooks"), self.hooks).get("response") or []
-        if len(prepared.hooks["response"]) > len(own_hooks):
+        given = (merge_hooks(kwargs.get("hooks"), self.hooks) or {}).get("response") or []
+        given = [given] if callable(given) else list(given)
+        if any(hook not in given for hook in prepared.hooks["response"]):
             return "an auth that answers the reply, such as digest auth"
         if isinstance(verify, str) and os.path.isdir(verify):
             return "a directory of CA certificates"
