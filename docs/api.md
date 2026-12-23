@@ -54,7 +54,8 @@ inherited: `.headers`, `.params`, `.cookies`, `.mount`,
 ### Requests with a credential
 
 A request with a credential is not sent to the Wayback Machine and, without
-`proxy_secrets`, not through the free proxies. It has URL userinfo, `auth`, or a
+`proxy_secrets`, not through the free proxies. It has URL userinfo, `auth`, a netrc
+login, a client certificate, or a
 parameter, header or body field with a secret name. Names are split into words
 at punctuation, digits and capitals, and the words `key`, `token`, `secret`,
 `password`, `pass`, `passphrase`, `bearer`, `auth`, `credential`, `jwt`, `sig`,
