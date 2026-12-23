@@ -1,11 +1,20 @@
 # Advanced
+<!-- agent-hint
+covers: recipes, block detection, limits, timeouts
+source: unblock_requests/detection.py, unblock_requests/session.py, unblock_requests/wayback.py
+generated: no
+verify: python ../.github/scripts/check_examples.py
+see: api.md
+-->
+
+This page has recipes, the rules of block detection, the limits of the modes and the timeouts.
 
 ## Drop-in into code you do not own
 
 Anything typed for `requests.Session` accepts a `CloudflareSession` unchanged.
 That is the point of subclassing rather than wrapping:
 
-```python
+```py
 def scrape(session: requests.Session, url: str) -> str:
     return session.get(url).text          # third-party / your old code
 
@@ -13,26 +22,30 @@ from unblock_requests import CloudflareSession
 scrape(CloudflareSession(flaresolverr_url="http://host:8191"), url)
 ```
 
-You can even monkeypatch a module that does `import requests; requests.Session()`:
+You can also patch a module that does `import requests; requests.Session()`:
 
-```python
+```py
 import requests, unblock_requests
 requests.Session = unblock_requests.CloudflareSession   # nuclear option
 ```
 
-Prefer passing the session explicitly. The patch above is global. For its own archive requests
-and 429 retries the library still asks `requests.Session`, so a class that you put there, such as
-a proxy or a mock, applies to them. When that gives a `CloudflareSession` with no `request()` or
-`get()` of its own, the library uses the original `requests.Session`. A subclass that overrides
-one of them and calls the base class does not work there in `wayback` mode. `anon_requests`
-asks `requests.Session` itself to check its proxies, so with `PROXY_ON_429` those checks use the
-patched class.
+Prefer to pass the session. The patch is global:
+
+- For its archive requests and its retries on a 429, the library makes a session with
+  `requests.Session`, so a class that you put there, such as a proxy or a mock, applies to them.
+- When that class is `CloudflareSession`, or a subclass with no `request()` or `get()` of its own,
+  the library uses the original `requests.Session`. So a subclass that overrides only `send()` does
+  not see these requests.
+- A patched subclass that overrides `request()` or `get()` and calls the base class does not work
+  when `UNBLOCK_REQUESTS_TRANSPORT` is `wayback`: a request does not return (issue
+  [#83](https://github.com/LeMetadatarr/unblock_requests/issues/83)).
+- With `PROXY_ON_429`, `anon_requests` checks its proxies through the patched class.
 
 ## Per-request and session-wide config
 
 Standard Session features work because `CloudflareSession` inherits them:
 
-```python
+```py
 s = CloudflareSession()
 s.headers.update({"Referer": "https://example.com"})     # session-wide
 s.get(url, params={"q": "x"}, timeout=20, cookies={"k": "v"})
@@ -83,7 +96,7 @@ On a **GET**:
   the browser shows it as text in one `<pre>`.
 - An ordinary 4xx/5xx that is neither is returned. The library never masks a genuine 404.
 
-```python
+```py
 try:
     r = s.get(url)
 except RuntimeError as error:
@@ -98,7 +111,7 @@ reply comes back as it is, also when it is a block page.
 
 Pre-check the body yourself if you need finer control:
 
-```python
+```py
 from unblock_requests import is_blocked, is_challenge
 r = s.get(url)
 if is_challenge(r.text) or is_blocked(r.text):
@@ -115,7 +128,8 @@ real object with real `.text`, `.content`, `.json()`, and
   `HTTPAdapter`/`mount()` do not apply.
 - Redirects and history are not populated. FlareSolverr followed them in
   browser, and the archive is a single capture.
-- Cookies are not persisted from these fetches.
+- Cookies are not kept from these fetches, except the Fastly pass `_fs_ch_*` that
+  `flaresolverr` gets (see [Transports](transports.md#fastly-challenges)).
 
 The `requests` mode is native and has none of these caveats.
 
@@ -148,7 +162,8 @@ default:
 
 - `flaresolverr` and `browserless`: the budget is `flaresolverr_timeout_ms` or
   `browserless_timeout_ms` (default 60000). The HTTP POST to the service waits
-  for the budget plus 30 seconds. A non-GET request goes to the site directly
+  for the budget plus 30 seconds. A Fastly challenge page takes two solves in `flaresolverr`, so it
+  can take up to twice the budget. A non-GET request goes to the site directly
   and uses the session default.
 - `wayback`: archive.org calls use a 30-second timeout, or `wayback_timeout`. A
   lookup makes up to four calls, three forms of the address and the snapshot,
@@ -165,9 +180,17 @@ default:
 
 The fetch helpers work without a Session:
 
+This example asks archive.org for the latest copy of example.com.
+
 ```python
 from unblock_requests import wayback_html
-html = wayback_html("https://www.progarchives.com/artist.asp?id=1")  # str | None
+
+html = wayback_html("https://example.com")  # str | None
+print("Example Domain" in html)
+```
+
+```text
+True
 ```
 
 ## Per-consumer env namespaces
@@ -175,7 +198,7 @@ html = wayback_html("https://www.progarchives.com/artist.asp?id=1")  # str | Non
 When several libraries embed `unblock_requests`, give each its own env prefix
 so their configuration does not collide:
 
-```python
+```py
 class _Transport(CloudflareSession):
     def __init__(self, **kw):
         super().__init__(env_prefix="PYPROGARCHIVES", **kw)
@@ -183,4 +206,4 @@ class _Transport(CloudflareSession):
 ```
 
 ---
-[← Composition](composition.md) · [Home](../README.md) · [API →](api.md)
+[← Prev](composition.md) · [Home](index.md) · [Next →](api.md)

@@ -1,4 +1,11 @@
 # Composing with anon_requests (rotation + bypass)
+<!-- agent-hint
+covers: anon_requests, Tor, rotation on 429
+source: unblock_requests/rotation.py, unblock_requests/session.py
+generated: no
+verify: python ../.github/scripts/check_examples.py
+see: proxies.md
+-->
 
 `unblock_requests` and [`anon_requests`](https://github.com/LeMetadatarr/anon_requests)
 solve orthogonal problems:
@@ -10,12 +17,15 @@ solve orthogonal problems:
 
 Because `unblock_requests` **is** a `requests.Session` and `anon_requests`
 **wraps** one, built by a `session_factory`, they stack with no glue code.
-Inject a `CloudflareSession` as the inner transport, and every rotated request
-also clears Cloudflare.
+Give a `CloudflareSession` as the inner transport, and each rotated request
+uses its modes.
 
 ## The pattern
 
-```python
+Each new rotating session loads public proxy lists, and each of its requests goes through one
+of these proxies.
+
+```py
 from anon_requests import RotatingProxySession        # rotation wrapper
 from unblock_requests import CloudflareSession         # anti-bot transport
 
@@ -26,8 +36,8 @@ session = RotatingProxySession(
     ),
 )
 
-# Each call rotates the proxy and solves the Cloudflare challenge through it.
-html = session.get("https://www.progarchives.com/artist.asp?id=1").text
+# Each call rotates the proxy, and the solver uses it.
+html = session.get("https://example.com").text
 ```
 
 `anon_requests` sets the rotated proxy on `session.proxies` of whatever the
@@ -35,15 +45,16 @@ factory returned. `CloudflareSession` honors that:
 
 - `curl_cffi` and `requests` modes use the proxy natively.
 - `flaresolverr` mode forwards the proxy URL into FlareSolverr's `proxy`
-  field, so the headless browser itself goes out through your rotated IP.
+  field, so the headless browser goes out through the rotated proxy.
+- `browserless` mode refuses a GET with a proxy.
 
-The rotated identity holds end to end, even through the challenge solver.
+[Proxies](proxies.md) has the cases in which a browser connects directly.
 
 ## Tor and bypass
 
 `anon_requests` 2.0 does not install `stem`. For Tor, install `anon_requests[tor]`.
 
-```python
+```py
 from anon_requests import RotatingTorSession
 from unblock_requests import CloudflareSession
 
@@ -77,19 +88,21 @@ through an environment variable (off by default; it needs the `[anon]`
 extra):
 
 ```bash
-pip install unblock_requests[anon]
+uv pip install --prerelease=allow "unblock_requests[anon]"
 export UNBLOCK_REQUESTS_PROXY_ON_429=1     # or <PREFIX>_PROXY_ON_429 per client
 export UNBLOCK_REQUESTS_PROXY_RETRIES=5    # proxied requests to make (default 5)
 ```
 
 When a request comes back `429`, the session retries it through an
-`anon_requests` `RotatingProxySession`, and returns the first non-429 response.
-If no attempt succeeds, the session returns the original `429` unchanged, so
-enabling this can only help. Normal, non-429 traffic never touches the
-proxy pool, so there is no speed cost on the common path. A request that already has a proxy
-is not retried this way (see [proxies.md](proxies.md)). The session reads
+`anon_requests` `RotatingProxySession` of free public SOCKS5 proxies, and returns the first non-429
+response.
+If no attempt succeeds, the session returns the original `429` unchanged. Other
+replies do not use the proxy pool. A request that already has a proxy
+is not retried this way (see [proxies.md](proxies.md)). A
+[request with a credential](api.md#requests-with-a-credential) or with a private cookie is not
+retried through these proxies, unless `proxy_secrets=True`. The session reads
 `<PREFIX>_PROXY_ON_429` and `<PREFIX>_PROXY_RETRIES` from its own
-`env_prefix`, so each `clients/` scraper can be toggled independently.
+`env_prefix`, so each client library can set its own.
 
 `PROXY_RETRIES` counts requests to `anon_requests`, not proxies. With
 `anon_requests` 1.0.2a1 or newer, one request tries up to 10 proxies, and stops at the first
@@ -101,4 +114,4 @@ the cause: `anon_requests` is missing or older than 1.0.2a1, or no proxy was fou
 The warning shows no proxy address or password.
 
 ---
-[← Transports](transports.md) · [Home](../README.md) · [Advanced →](advanced.md)
+[← Prev](transports.md) · [Home](index.md) · [Next →](advanced.md)
