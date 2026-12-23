@@ -66,3 +66,14 @@ def test_no_curl_cffi_gives_no_warning(server, monkeypatch, caplog):
     monkeypatch.setattr(metadata, "version", absent)
     assert CloudflareSession(mode="curl_cffi").get(url, timeout=5).status_code == 200
     assert not _warnings(caplog)
+
+
+@pytest.mark.parametrize("version", ["0.7.4", "0.8.0b7"])
+def test_a_release_that_leaks_credentials_is_not_used(server, monkeypatch, caplog, version):
+    """Releases before 0.9 send a header that a redirect dropped to the next host."""
+    url, seen = server
+    monkeypatch.setattr(curl_cffi, "__version__", version)
+    assert CloudflareSession(mode="curl_cffi").get(url, timeout=5).status_code == 200
+    assert "sec-ch-ua" not in seen[0]
+    (warning,) = _warnings(caplog)
+    assert "0.9.0" in warning
