@@ -3,12 +3,16 @@ import logging
 import pickle
 import re
 import socket
+import threading
+import time
 import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 import requests
 
 from unblock_requests import CloudflareSession
+from unblock_requests.credentials import redact_url_secrets
 
 PATTERN = (r"/s-[A-Za-z0-9]+",)
 TRACK = "https://site.test/artist/track/s-Dummy1"
@@ -165,3 +169,84 @@ def test_a_bad_pattern_fails_when_the_session_is_made(patterns, error):
 def test_one_value_in_place_of_a_list_is_refused(option, value):
     with pytest.raises(TypeError, match=f"{option} takes a list or tuple"):
         CloudflareSession(**{option: value})
+
+
+# quadratic decoding takes many times the limit for an address of this length
+DEEP = "%" + "25" * 15000 + "41"
+LIMIT = 5
+
+
+@pytest.mark.parametrize("patterns, shown", [
+    ((), f"down: http://a.test/{DEEP} end"),
+    (PATTERN, "down: *** end"),
+], ids=["no-pattern", "pattern"])
+def test_a_deeply_encoded_address_takes_little_time(patterns, shown):
+    began = time.monotonic()
+    text = redact_url_secrets(f"down: http://a.test/{DEEP} end",
+                              patterns=[re.compile(p) for p in patterns])
+    assert time.monotonic() - began < LIMIT
+    assert text == shown
+
+
+@pytest.mark.parametrize("layers, shown", [
+    (4, "http://a.test/x?u=a***"),
+    (5, "***"),
+])
+def test_the_layers_that_a_pattern_looks_through(layers, shown):
+    address = "a/s-Dummy1"
+    for _ in range(layers):
+        address = address.replace("%", "%25").replace("/", "%2F")
+    assert redact_url_secrets(f"http://a.test/x?u={address}",
+                              patterns=(re.compile(PATTERN[0]),)) == shown
+
+
+@pytest.mark.parametrize("patterns", [(), PATTERN], ids=["no-pattern", "pattern"])
+def test_a_redirect_to_a_deeply_encoded_address_on_a_dead_host(closed, patterns):
+    class Redirect(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", f"http://{closed}/{DEEP}")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Redirect)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        session = CloudflareSession(mode="requests", masked_patterns=patterns)
+        began = time.monotonic()
+        with pytest.raises(requests.ConnectionError):
+            session.get(f"http://127.0.0.1:{server.server_address[1]}/", timeout=5)
+        assert time.monotonic() - began < LIMIT
+    finally:
+        server.shutdown()
+
+
+@pytest.mark.parametrize("pattern, url, shown", [
+    (r"/s-\w+\?token=\w+", "https://a.test/t/s-Dummy1?token=Dummy2", "https://a.test/t***"),
+    (r"/s-\w+\?token=", "https://a.test/t/s-Dummy1?token=Dummy2", "https://a.test/t******"),
+    (r"token(?==)", "https://a.test/t?token=Dummy2", "https://a.test/t?***=***"),
+    (r"@a\.test/s-\w+", "https://u:Dummy3@a.test/s-Dummy1", "https://******"),
+])
+def test_a_pattern_across_a_masked_name_and_no_name_mask_lost(pattern, url, shown):
+    assert redact_url_secrets(url, patterns=(re.compile(pattern),)) == shown
+
+
+def test_a_session_pickled_without_patterns_has_none():
+    state = CloudflareSession().__getstate__()
+    del state["masked_patterns"]
+    session = CloudflareSession.__new__(CloudflareSession)
+    session.__setstate__(state)
+    assert session.masked_patterns == ()
+
+
+def test_a_header_that_is_no_text_stays(monkeypatch):
+    def send(self, request, **kwargs):
+        request.headers["X-Own"] = 7  # as a hook of the program can
+        raise requests.ConnectionError("down", request=request)
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    with pytest.raises(requests.ConnectionError) as error:
+        CloudflareSession(mode="requests", masked_patterns=PATTERN).get("http://a.test/")
+    assert error.value.request.headers["X-Own"] == 7

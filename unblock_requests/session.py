@@ -218,6 +218,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
         return state
 
     def __setstate__(self, state: dict) -> None:
+        state.setdefault("masked_patterns", ())  # pickled by 1.2.5a1 or older
         vars(self).update(state)
         self._curl, self._curl_lock, self._hop = None, threading.Lock(), _Hop()
 

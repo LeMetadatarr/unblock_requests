@@ -115,9 +115,19 @@ session = CloudflareSession(masked_patterns=(r"/s-[A-Za-z0-9]+",))
 
 In an error and in the log, `https://site.test/artist/track/s-AbC123` shows as
 `https://site.test/artist/track***`. The whole match is masked. A match in an
-address inside a parameter is masked too, also percent-encoded once or more:
+address inside a parameter is masked too, also percent-encoded up to four times:
 `?url=https%3A%2F%2Fsite.test%2Ftrack%2Fs-AbC123` shows as
-`?url=https%3A%2F%2Fsite.test%2Ftrack***`.
+`?url=https%3A%2F%2Fsite.test%2Ftrack***`. A word that is encoded more than four
+times shows as `***` as a whole.
+
+- Patterns are case-sensitive. Pass a compiled pattern with `re.IGNORECASE` to
+  change that.
+- `^` and `$` match the ends of the whole text, not of an address inside a longer
+  text, such as the message of an error.
+- The time that a pattern takes on a long text is the caller's own: a slow
+  pattern makes each error slow.
+- A token that stands only in a chained error or in a note of an error, and not
+  in the text of the error itself, stays in a traceback.
 
 A pattern changes only what is shown: the request, the archive address and
 `exc.request.url` hold the real value. It masks the text of an error that

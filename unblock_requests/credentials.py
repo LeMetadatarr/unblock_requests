@@ -2,6 +2,7 @@
 import copy
 import json
 import re
+from bisect import bisect_left
 from typing import Any, Iterable
 from urllib.parse import parse_qsl, unquote, unquote_plus, urlsplit
 
@@ -32,6 +33,12 @@ _IMAGE = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg")
 _COOKIE_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 _COOKIE_VALUE = re.compile(r"[^\x00-\x20\x7f-\x9f,;]*")
 _ESCAPES = re.compile(r"(?:%[0-9A-Fa-f]{2})+")
+_DECODES = 4  # percent-encoding layers that patterns look through
+_WORD_OF_TEXT = re.compile(r"""[^\s'"]+""")
+_USERINFO = re.compile(r"""://[^/?#\s'"]+@""")
+_AFTER_HOST = re.compile(r"""(?:https?://[^/?#\s'"]+|url: )([/?#][^\s'"]*)""")
+_PARAM = re.compile(r"""([?&;#])([^=&;#?/\s'"]+)=([^&;#\s'"]*)""")
+_SEGMENT = re.compile(r"""(?<=[^/]/)[^/?#;\s'"()]+""")
 
 
 def is_secret_name(name: str | bytes, extra: frozenset = frozenset()) -> bool:
@@ -103,14 +110,20 @@ def _body_has_secret(data: Any, json_body: Any, files: Any, names: frozenset) ->
     return not isinstance(data, dict) or walk(data)
 
 
-def _mask_patterns(text: str, patterns: Iterable[re.Pattern]) -> str:
-    """*text* with each match of *patterns* masked, also a match that shows only
-    after percent-decoding, once or more."""
-    spans: list[tuple[int, int]] = []
+def _pattern_spans(text: str, patterns: Iterable[re.Pattern]) -> list[tuple]:
+    """The parts of *text* that *patterns* match, also a match that shows only
+    after percent-decoding. A word encoded more than ``_DECODES`` times is taken
+    whole: the passes are few, so the time grows only with the length."""
+    spans: list[tuple] = []
     view, at = text, list(range(len(text) + 1))  # at[i]: where view[i] starts in text
-    while True:
+    for depth in range(_DECODES + 1):
         for pattern in patterns:
-            spans += [(at[m.start()], at[m.end()]) for m in pattern.finditer(view) if m[0]]
+            spans += [(at[m.start()], at[m.end()], "***")
+                      for m in pattern.finditer(view) if m[0]]
+        if not _ESCAPES.search(view):
+            return spans
+        if depth == _DECODES:
+            break
         plain, starts, end = [], [], 0
         for run in _ESCAPES.finditer(view):
             plain.append(view[end:run.start()])
@@ -121,15 +134,10 @@ def _mask_patterns(text: str, patterns: Iterable[re.Pattern]) -> str:
                 plain.append(char)
                 starts.append(at[i])
                 i += 3 * len(char.encode("utf-8", "surrogateescape"))
-        if not end:
-            break
         view, at = "".join(plain) + view[end:], starts + at[end:]
-    shown, end = [], 0
-    for start, stop in sorted(spans):
-        if start >= end:
-            shown += [text[end:start], "***"]
-        end = max(end, stop)
-    return "".join(shown) + text[end:]
+    deep = [at[m.start()] for m in _ESCAPES.finditer(view)]
+    return spans + [(w.start(), w.end(), "***") for w in _WORD_OF_TEXT.finditer(text)
+                    if bisect_left(deep, w.start()) < bisect_left(deep, w.end())]
 
 
 def redact_url_secrets(text: str, names: frozenset = frozenset(),
@@ -137,19 +145,24 @@ def redact_url_secrets(text: str, names: frozenset = frozenset(),
                        patterns: Iterable[re.Pattern] = ()) -> str:
     """*text* with the credentials of the URLs in it masked: userinfo, secret
     parameters and token-like path segments. *private* masks all that follows
-    the host. Each match of *patterns* is masked too."""
-    def param(m: re.Match) -> str:
-        secret = is_secret_name(unquote_plus(m[2]), names) or _random_token(m[3])
-        return f"{m[1]}{m[2]}=***" if secret and m[3] else m[0]
-
-    text = re.sub(r"(://)[^/?#\s'\"]+@", r"\1***@", text)
+    the host. Each match of *patterns* is masked too. Each mask is found in
+    *text* as it is, so that none hides what another looks for."""
+    spans = [(m.start() + 3, m.end() - 1, "***") for m in _USERINFO.finditer(text)]
     if private:
-        text = re.sub(r"(https?://[^/?#\s'\"]+|url: )[/?#][^\s'\"]*", r"\1/***", text)
-        return _mask_patterns(text, patterns)
-    text = re.sub(r"([?&;#])([^=&;#?/\s'\"]+)=([^&;#\s'\"]*)", param, text)
-    text = re.sub(r"(?<=[^/]/)[^/?#;\s'\"()]+",
-                  lambda m: "***" if _random_token(unquote(m[0])) else m[0], text)
-    return _mask_patterns(text, patterns)
+        spans += [(*m.span(1), "/***") for m in _AFTER_HOST.finditer(text)]
+    else:
+        spans += [(*m.span(3), "***") for m in _PARAM.finditer(text)
+                  if m[3] and (is_secret_name(unquote_plus(m[2]), names) or _random_token(m[3]))]
+        spans += [(*m.span(), "***") for m in _SEGMENT.finditer(text)
+                  if _random_token(unquote(m[0]))]
+    if patterns:
+        spans += _pattern_spans(text, patterns)
+    shown, end = [], 0
+    for start, stop, mask in sorted(spans, key=lambda span: span[:2]):
+        if start >= end:
+            shown += [text[end:start], mask]
+        end = max(end, stop)
+    return "".join(shown) + text[end:]
 
 
 def _mask_headers(exc: BaseException, names: frozenset,
@@ -161,7 +174,7 @@ def _mask_headers(exc: BaseException, names: frozenset,
     masked = {}
     for name, value in (exc.request.headers or {}).items():
         text = value.decode("latin-1") if isinstance(value, bytes) else value
-        if "://" in text:
+        if isinstance(text, str) and "://" in text:
             clean = redact_url_secrets(text, names, patterns=patterns)
             if clean != text:
                 masked[name] = clean
