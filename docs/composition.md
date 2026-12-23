@@ -41,6 +41,8 @@ The rotated identity holds end to end, even through the challenge solver.
 
 ## Tor and bypass
 
+`anon_requests` 2.0 does not install `stem`. For Tor, install `anon_requests[tor]`.
+
 ```python
 from anon_requests import RotatingTorSession
 from unblock_requests import CloudflareSession
@@ -90,12 +92,12 @@ is not retried this way (see [proxies.md](proxies.md)). The session reads
 `env_prefix`, so each `clients/` scraper can be toggled independently.
 
 `PROXY_RETRIES` counts requests to `anon_requests`, not proxies. With
-`anon_requests` 2.0, one request tries up to 10 proxies, and stops at the first
+`anon_requests` 1.0.2a1 or newer, one request tries up to 10 proxies, and stops at the first
 proxy that gives an answer. A 429 is an answer. So the default of 5 makes from 5
 to 50 proxied attempts.
 
 If the retry cannot start, the `unblock_requests` logger gives a warning with
-the cause: `anon_requests` is missing or older than 2.0, or no proxy was found.
+the cause: `anon_requests` is missing or older than 1.0.2a1, or no proxy was found.
 The warning shows no proxy address or password.
 
 ---

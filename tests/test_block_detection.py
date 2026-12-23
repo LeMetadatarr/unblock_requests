@@ -7,7 +7,8 @@ import pytest
 import requests
 
 from unblock_requests import CloudflareSession, is_blocked, is_challenge
-from unblock_requests.session import _BLOCK_HINTS, _BLOCK_TITLE_MARKERS, _make_response
+from unblock_requests.base import _make_response
+from unblock_requests.detection import _BLOCK_HINTS, _BLOCK_TITLE_MARKERS
 
 TITLES = [
     "Access Denied | The Band", "Just a Moment | The Band", "Attention Required | The Band",

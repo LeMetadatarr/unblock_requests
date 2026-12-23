@@ -18,12 +18,9 @@ from unblock_requests import (
     is_challenge,
     wayback_raw_url,
 )
-from unblock_requests.session import (
-    _flaresolverr_extract,
-    _full_url,
-    _make_response,
-    _url_variants,
-)
+from unblock_requests.base import _full_url, _make_response
+from unblock_requests.flaresolverr import _flaresolverr_extract
+from unblock_requests.wayback import _url_variants
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -571,3 +568,10 @@ def test_flaresolverr_response_has_the_status_the_solver_reports(monkeypatch, re
     if status >= 400:
         with pytest.raises(requests.HTTPError, match=str(status)):
             response.raise_for_status()
+
+
+def test_the_session_module_keeps_its_public_names():
+    from unblock_requests import credentials, session, wayback
+    assert session.is_secret_name is credentials.is_secret_name
+    assert session.redact_url_secrets is credentials.redact_url_secrets
+    assert session.wayback_raw_url is wayback.wayback_raw_url

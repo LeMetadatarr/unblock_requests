@@ -164,6 +164,16 @@ def test_the_constructor_of_an_old_release_is_logged(limited, monkeypatch, caplo
     assert "too old" in _warning(caplog)
 
 
+def test_a_release_without_headers_is_logged(limited, monkeypatch, caplog):
+    class RotatingProxySession:  # anon_requests 1.0.0a1 to 1.0.1a1
+        def __init__(self, proxy_type=None, validate=False, session_factory=None):
+            pass
+
+    monkeypatch.setitem(sys.modules, "anon_requests", types.SimpleNamespace(
+        ProxyType=anon.ProxyType, RotatingProxySession=RotatingProxySession))
+    assert "too old" in _warning(caplog)
+
+
 def test_an_empty_proxy_list_is_logged(limited, monkeypatch, caplog):
     monkeypatch.setattr(anon.ProxyLeech, "SOURCE_CLASSES", [])
     assert "no proxy found (NoMoreProxies)" in _warning(caplog)
