@@ -1,6 +1,4 @@
 """What the session and the fetch ways share."""
-from __future__ import annotations
-
 from typing import Any
 
 from requests.models import PreparedRequest, Response

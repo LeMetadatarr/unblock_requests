@@ -1,6 +1,4 @@
 """Fetch a page through a FlareSolverr solver."""
-from __future__ import annotations
-
 from http.client import responses
 from typing import Any
 from urllib.parse import unquote, urlsplit

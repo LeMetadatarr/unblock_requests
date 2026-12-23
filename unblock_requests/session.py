@@ -1,6 +1,4 @@
 """The ``CloudflareSession`` drop-in, which chooses how to fetch each request."""
-from __future__ import annotations
-
 import io
 import os
 from typing import Any, Iterable

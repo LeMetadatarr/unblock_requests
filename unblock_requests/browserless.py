@@ -1,6 +1,4 @@
 """Fetch a page that Browserless renders."""
-from __future__ import annotations
-
 import requests
 from requests.models import Response
 

@@ -1,6 +1,4 @@
 """Which requests carry a credential, and how the text of an error hides it."""
-from __future__ import annotations
-
 import re
 from urllib.parse import unquote, unquote_plus, urlsplit
 

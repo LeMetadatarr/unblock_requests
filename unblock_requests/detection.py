@@ -1,6 +1,4 @@
 """Whether a reply is a challenge or block page instead of the page."""
-from __future__ import annotations
-
 import html
 import re
 

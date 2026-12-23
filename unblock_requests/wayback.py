@@ -1,6 +1,4 @@
 """Fetch the latest snapshot of a page from the Wayback Machine."""
-from __future__ import annotations
-
 import re
 from typing import Callable
 

@@ -1,6 +1,4 @@
 """Fetch with curl_cffi, which has the TLS fingerprint of a browser."""
-from __future__ import annotations
-
 import io
 import ipaddress
 import time

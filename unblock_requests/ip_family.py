@@ -1,6 +1,4 @@
 """Keep the ``requests`` connections of a session on one IP family."""
-from __future__ import annotations
-
 import socket
 from typing import Any
 
