@@ -102,7 +102,11 @@ of `curl_cffi`.
 | URL or scheme that cannot be used | `InvalidURL`, `InvalidSchema` |
 | Other | `RequestException` |
 
+A header value that contains a line break gives `InvalidHeader`.
+
 An error of a streamed body is also a `requests.ConnectionError`. `exc.request` has no body.
+`exc.request.headers` holds only headers that were sent. It does not hold `Authorization`,
+`Cookie`, `Proxy-Authorization` or a header that `secret_names` names.
 An error whose text holds a credential has no `__cause__`.
 
 ### Mode resolution (explicit, then env, then auto)
