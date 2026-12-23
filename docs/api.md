@@ -14,6 +14,7 @@ CloudflareSession(
     browserless_url: str | None = None,
     browserless_timeout_ms: int | None = None,
     wayback_fallback: bool | None = None,
+    wayback_timeout: float | None = None,
     flaresolverr_fallback: bool | None = None,
     impersonate: str = "chrome",
     env_prefix: str = "UNBLOCK_REQUESTS",
@@ -39,6 +40,7 @@ inherited: `.headers`, `.params`, `.cookies`, `.mount`,
 | `browserless_url` | `None` | Browserless base URL. Setting it auto-selects `browserless` mode. |
 | `browserless_timeout_ms` | `None` (60000) | Per-request render timeout. |
 | `wayback_fallback` | `None` | On a blocked live GET, fall back to the Wayback Machine. `None` reads the env flag. |
+| `wayback_timeout` | `None` (30) | Timeout in seconds of each request to the Wayback Machine. The `timeout` of a request does not change it. See [Timeouts](advanced.md#timeouts). |
 | `flaresolverr_fallback` | `None` | Keep the fast `curl_cffi` path, but escalate a blocked GET (challenge / 403 / 503) to a one-off FlareSolverr solve. Needs `flaresolverr_url`. `None` reads the env flag. |
 | `impersonate` | `"chrome"` | curl_cffi browser target. |
 | `env_prefix` | `"UNBLOCK_REQUESTS"` | Namespace for env fallbacks. |
@@ -127,6 +129,21 @@ Always a real `requests.Response`:
   also with `stream=True`; `raw` then reads that page. These modes do not support
   adapters or connection pooling; see
   [advanced.md](advanced.md).
+
+### Archived replies
+
+Each reply has `archive_url` and `archive_timestamp`. On a copy from the Wayback
+Machine they are the address of the snapshot and its date, `YYYYMMDDhhmmss`. On
+a live reply both are `None`.
+
+A pickled or copied `Response` loses these attributes and keeps its headers. An
+archived reply has the same two values in `X-Unblock-Archive-Url` and
+`X-Unblock-Archive-Timestamp`. A live reply never has these headers, also when
+the site sends them. So `resp.headers.get("X-Unblock-Archive-Url")` names the
+copy in each form of the reply.
+
+When the fallback gives an archived page in place of the live one, the session
+logs a warning.
 
 ### Proxies
 

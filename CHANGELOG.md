@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.0a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.2.0a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.1.4a1...1.2.0a1)
+
+**Merged pull requests:**
+
+- feat: mark archived replies and give the archive its own timeout [\#60](https://github.com/LeMetadatarr/unblock_requests/pull/60) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.1.4a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.1.4a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.1.3a1...1.1.4a1)
