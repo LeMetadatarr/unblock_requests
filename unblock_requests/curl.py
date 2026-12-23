@@ -98,7 +98,9 @@ class _CurlFetch:
     """The curl_cffi mode of :class:`~unblock_requests.CloudflareSession`."""
 
     def _curl_session(self):
-        if self._curl is None:
+        with self._curl_lock:
+            if self._curl is not None:
+                return self._curl
             from curl_cffi import requests as cffi  # type: ignore[import]
             from curl_cffi.const import CurlIpResolve, CurlOpt  # type: ignore[import]
             options = dict(self.curl_options or {})
@@ -116,10 +118,11 @@ class _CurlFetch:
             # own reading of it must not drop a proxy chosen there
             options.setdefault(CurlOpt.NOPROXY, "")
             from unblock_requests.curl_cookies import SessionCookies
-            self._curl = cffi.Session(impersonate=self.impersonate, curl_options=options)
-            self._curl._cookies = SessionCookies(self)  # the setter would copy the jar
-            self._curl.headers.update(self.headers)
-        return self._curl
+            curl = cffi.Session(impersonate=self.impersonate, curl_options=options)
+            curl._cookies = SessionCookies(self)  # the setter would copy the jar
+            curl.headers.update(self.headers)
+            self._curl = curl  # last: another thread uses it at once
+            return curl
 
     def _refuse_mapped_literal(self, url: str) -> None:
         """libcurl cannot make an IPv6 socket v6-only, so a v4-mapped literal
