@@ -29,6 +29,20 @@ handshake, which clears Cloudflare's passive, non-JS bot checks. It requires
 session falls back to plain `requests`. `impersonate` accepts any curl_cffi
 target (`chrome`, `chrome124`, `safari`, and others).
 
+### Request options
+
+The options of a request and the attributes of the session (`headers`, `params`, `auth`,
+netrc, `hooks`, `verify`, `cert`, `proxies`, `max_redirects`, `stream`, `trust_env`) have the
+meaning that they have in `requests`. A request with an `Authorization` header follows its
+redirects in the library, so the header does not go to another host.
+
+A request goes through plain `requests`, with one warning and without the browser
+fingerprint, for an auth that answers the reply (digest auth) and for a `verify` that is a
+directory.
+
+A response hook runs on the last reply only. A redirect to a host of the netrc file gets no
+credentials from it. A file or a generator body is read into memory.
+
 ## `flaresolverr`: solve the JS challenge (live, best)
 
 [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) runs a headless

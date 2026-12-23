@@ -130,6 +130,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
             self.mount("http://", adapter)
         self._own_adapters = list(self.adapters.values())
         self._adapter_warned = False
+        self._beyond_warned: set = set()
         self.cf_mode = mode.lower() if mode else None
         self.flaresolverr_url = flaresolverr_url
         self.flaresolverr_timeout_ms = flaresolverr_timeout_ms

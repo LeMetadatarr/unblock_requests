@@ -1,6 +1,7 @@
 """Fetch with curl_cffi, which has the TLS fingerprint of a browser."""
 import io
 import ipaddress
+import os
 import time
 from http.cookiejar import CookieJar, parse_ns_headers
 from typing import Any
@@ -8,12 +9,14 @@ from urllib.parse import urljoin, urlsplit
 from urllib.request import getproxies
 
 import requests
-from requests.cookies import cookiejar_from_dict
-from requests.models import Response
+from requests.cookies import RequestsCookieJar, cookiejar_from_dict, merge_cookies
+from requests.hooks import dispatch_hook
+from requests.models import PreparedRequest, Response
+from requests.sessions import merge_hooks, merge_setting
 from requests.structures import CaseInsensitiveDict
-from requests.utils import requote_uri, resolve_proxies, select_proxy
+from requests.utils import get_netrc_auth, requote_uri, resolve_proxies, select_proxy
 
-from unblock_requests.base import SessionJar, _full_url, _make_response
+from unblock_requests.base import LOG, SessionJar, _full_url, _make_response
 
 
 class _CurlBody(io.RawIOBase):
@@ -94,6 +97,16 @@ def _without_replaced(cookies: Any, reply: Any, url: str, target: str) -> Any:
     return kept
 
 
+def _body(body: Any) -> bytes | str | None:
+    """The body of a prepared request in one piece: curl_cffi takes no file
+    object and no generator."""
+    if body is None or isinstance(body, (str, bytes)):
+        return body
+    if hasattr(body, "read"):
+        return body.read()
+    return b"".join(part.encode() if isinstance(part, str) else part for part in body)
+
+
 class _CurlFetch:
     """The curl_cffi mode of :class:`~unblock_requests.CloudflareSession`."""
 
@@ -116,9 +129,9 @@ class _CurlFetch:
             # own reading of it must not drop a proxy chosen there
             options.setdefault(CurlOpt.NOPROXY, "")
             from unblock_requests.curl_cookies import SessionCookies
+            # each request brings its headers, so a change of self.headers counts
             self._curl = cffi.Session(impersonate=self.impersonate, curl_options=options)
             self._curl._cookies = SessionCookies(self)  # the setter would copy the jar
-            self._curl.headers.update(self.headers)
         return self._curl
 
     def _refuse_mapped_literal(self, url: str) -> None:
@@ -135,26 +148,80 @@ class _CurlFetch:
             raise requests.ConnectionError(
                 f"{url} is an IPv4-mapped address; this session is pinned to ipv6")
 
+    def _prepare(self, method: str, url: str, kwargs: dict) -> PreparedRequest:
+        """The request as ``requests.Session`` would send it, without cookies:
+        the jar of curl_cffi and ``cookies=`` give those."""
+        auth = kwargs.get("auth")
+        if self.trust_env and not auth and not self.auth:
+            auth = get_netrc_auth(url)
+        prepared = PreparedRequest()
+        prepared.prepare(
+            method=method.upper(), url=url, files=kwargs.get("files"),
+            data=kwargs.get("data"), json=kwargs.get("json"),
+            headers=merge_setting(kwargs.get("headers"), self.headers,
+                                  dict_class=CaseInsensitiveDict),
+            params=merge_setting(kwargs.get("params"), self.params),
+            auth=merge_setting(auth, self.auth),
+            hooks=merge_hooks(kwargs.get("hooks"), self.hooks))
+        return prepared
+
+    def _beyond_curl(self, prepared: PreparedRequest, kwargs: dict, verify: Any) -> str | None:
+        """What of this request curl_cffi cannot do, or ``None``."""
+        own_hooks = merge_hooks(kwargs.get("hooks"), self.hooks).get("response") or []
+        if len(prepared.hooks["response"]) > len(own_hooks):
+            return "an auth that answers the reply, such as digest auth"
+        if isinstance(verify, str) and os.path.isdir(verify):
+            return "a directory of CA certificates"
+        return None
+
     def _via_curl(self, method: str, url: str, **kwargs) -> Response:
         self._refuse_mapped_literal(url)
-        allowed = {"params", "data", "json", "headers", "cookies", "timeout",
-                   "allow_redirects"}
-        send = {k: v for k, v in kwargs.items() if k in allowed}
-        stream = kwargs.get("stream")
-        if self.stream if stream is None else stream:
-            send["stream"] = True
+        self._curl_session()  # before the body is read: without curl_cffi, requests sends
+        prepared = self._prepare(method, url, kwargs)
         per_request = kwargs.get("proxies") or {}
-        full = _full_url(url, send.get("params"))
-        proxies = self.merge_environment_settings(
-            full, dict(per_request), None, None, None)["proxies"]
+        settings = self.merge_environment_settings(
+            prepared.url, dict(per_request), kwargs.get("stream"),
+            kwargs.get("verify"), kwargs.get("cert"))
+        proxies, verify, cert = settings["proxies"], settings["verify"], settings["cert"]
+        beyond = self._beyond_curl(prepared, kwargs, verify)
+        if beyond:
+            return self._send_with_requests(prepared, beyond, kwargs, settings)
+
+        data = _body(prepared.body)
+        for name in ("Content-Length", "Transfer-Encoding"):  # libcurl counts the body
+            prepared.headers.pop(name, None)
+        headers = dict(prepared.headers)
+        # no value: a header that the program removed, and the content type that
+        # curl_cffi or libcurl would make up for a body
+        for name, value in (kwargs.get("headers") or {}).items():
+            if value is None:
+                headers[name] = None
+        if "Content-Type" not in prepared.headers \
+                and (data is not None or prepared.method in ("POST", "PUT", "PATCH")):
+            headers["Content-Type"] = None
+        send = {k: v for k, v in kwargs.items()
+                if k in ("cookies", "timeout", "allow_redirects")}
+        send["headers"] = headers
+        if data is not None:
+            send["data"] = data
+        if verify is False or isinstance(verify, str):
+            send["verify"] = verify
+        if cert:
+            send["cert"] = cert
+        if settings["stream"]:
+            send["stream"] = True
         configured = (any(per_request.values()) or any(self.proxies.values())
                       or (self.trust_env and any(k != "no" for k in getproxies())))
+        # libcurl would send credentials on to another host, so this follows then
+        credentials = "Authorization" in prepared.headers
         # a session of anon_requests has to see each hop, also with no proxy set
-        if configured or self._anon_guarded:
-            cr = self._follow_through_proxies(method, url, proxies, send)
+        if configured or credentials or self._anon_guarded:
+            cr = self._follow_through_proxies(prepared.method, prepared.url,
+                                              proxies if configured else {}, send)
         else:
             # an empty proxy keeps libcurl from reading the environment itself
-            cr = self._curl_request(method, url, "", **send)
+            cr = self._curl_request(prepared.method, prepared.url, "",
+                                    max_redirects=self.max_redirects, **send)
         resp = _make_response(
             cr.url, content=b"" if "stream" in send else cr.content,
             status=cr.status_code, headers=dict(cr.headers),
@@ -162,7 +229,21 @@ class _CurlFetch:
         if "stream" in send:
             resp._content, resp._content_consumed = False, False
             resp.raw = _CurlBody(cr)
-        return resp
+        resp.request = prepared
+        return dispatch_hook("response", prepared.hooks, resp, **settings)
+
+    def _send_with_requests(self, prepared: PreparedRequest, reason: str, kwargs: dict,
+                            settings: dict) -> Response:
+        """Send with plain ``requests``, with a warning the first time."""
+        if reason not in self._beyond_warned:
+            self._beyond_warned.add(reason)
+            LOG.warning("curl_cffi cannot do %s: such a request goes out with requests, "
+                        "without the browser fingerprint", reason)
+        jar = merge_cookies(merge_cookies(RequestsCookieJar(), self.cookies),
+                            kwargs.get("cookies") or {})
+        prepared.prepare_cookies(jar)
+        return self.send(prepared, timeout=kwargs.get("timeout"),
+                         allow_redirects=kwargs.get("allow_redirects", True), **settings)
 
     def _curl_request(self, method: str, url: str, proxy: str, *, foreign: bool = False,
                       **kwargs) -> Any:
@@ -246,8 +327,6 @@ class _CurlFetch:
             headers = CaseInsensitiveDict(send.get("headers") or {})
             for name in drop:
                 headers.pop(name, None)
-                if name in self._curl_session().headers:
-                    headers[name] = None  # no value: the session's header is not sent
             if urlsplit(target).hostname != urlsplit(url).hostname:
                 send.pop("cookies", None)
                 if CaseInsensitiveDict({**self.headers, **headers}).get("Host"):
