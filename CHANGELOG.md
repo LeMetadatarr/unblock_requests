@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.2a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.1.2a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.1.1a2...1.1.2a1)
+
+**Merged pull requests:**
+
+- fix: never send a hop of an anonymous session without a proxy [\#55](https://github.com/LeMetadatarr/unblock_requests/pull/55) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.1.1a2](https://github.com/LeMetadatarr/unblock_requests/tree/1.1.1a2) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.1.1a1...1.1.1a2)
