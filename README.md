@@ -125,9 +125,9 @@ order of `requests`. `browserless` mode refuses a proxy. See [docs/proxies.md](d
 ## Notes / limits
 
 - In the `wayback`/`flaresolverr` modes the response is **synthesized** from
-  the fetched HTML. It is a real `requests.Response`, but `stream=`, adapters,
-  and connection pooling do not apply. The `requests`/`curl_cffi` modes are
-  native.
+  the fetched HTML. It is a real `requests.Response`, but the page is whole in
+  memory, also with `stream=True`, and adapters and connection pooling do not
+  apply. The `requests` and `curl_cffi` modes stream.
 - Challenge detection is heuristic (`is_challenge()` for the interstitial,
   `is_blocked()` for a soft-block page served with HTTP 200), used to
   trigger the optional Wayback/FlareSolverr fallbacks on blocked GETs.
