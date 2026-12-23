@@ -105,7 +105,8 @@ Always a real `requests.Response`:
   `requests.ConnectionError`. To find a block page, the session looks at the
   first 32 KiB of an HTML reply; these bytes stay in the response.
 - `wayback`, `flaresolverr`, and `browserless` modes return a response
-  synthesized from the fetched HTML: `status_code=200` (FlareSolverr does not
+  synthesized from the fetched HTML: `status_code=200`, or the status that a
+  `flaresolverr` solver reports for the page (FlareSolverr itself does not
   report the status of the page, so a missing page also reads as 200), `.text`/`.content`
   set, and `.json()`/`.raise_for_status()` work. The page is whole in memory,
   also with `stream=True`; `raw` then reads that page. These modes do not support

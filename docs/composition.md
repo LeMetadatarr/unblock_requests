@@ -69,8 +69,9 @@ plain Cloudflare bypass, or `anon_requests` by itself for rotation with stock
 
 ## Rate limits (HTTP 429)
 
-The session does not retry a 429 and does not wait. In the `requests` and `curl_cffi` modes, and
-for methods other than GET in the solver and browser modes, you get the 429 response.
+The session does not wait and does not change the proxy after a 429. It gives you the 429
+response. In the `flaresolverr` mode, this is true when the solver reports the status of the
+page. The `browserless` and `wayback` modes do not report it for a GET.
 
 A 429 that is also a challenge or block page is a block for a GET. The session then uses the
 FlareSolverr and Wayback fallbacks that are on. Without a result from them, it raises

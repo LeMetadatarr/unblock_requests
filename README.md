@@ -85,8 +85,8 @@ session.get(url)   # rotates IP + solves Cloudflare
 
 ## Rate limits (HTTP 429)
 
-The session does not retry a 429 and does not wait. In the `requests` and `curl_cffi` modes you
-get the 429 response. A 429 that is also a challenge or block page is a block for a GET (see
+The session does not wait and does not change the proxy after a 429. It gives you the 429
+response. A 429 that is also a challenge or block page is a block for a GET (see
 [docs/advanced.md](docs/advanced.md#challenge-detection-and-the-fallback-contract)). To change
 the source IP, pass the session to `anon_requests` or set your own proxies.
 
