@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.3a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.1.3a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.1.2a1...1.1.3a1)
+
+**Merged pull requests:**
+
+- fix: warn when curl\_cffi mode leaves a mounted adapter unused [\#59](https://github.com/LeMetadatarr/unblock_requests/pull/59) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.1.2a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.1.2a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.1.1a2...1.1.2a1)
