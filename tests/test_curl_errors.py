@@ -276,12 +276,19 @@ def test_a_line_break_in_a_header(base):
 
 
 def test_a_credential_in_the_value_of_a_header_is_masked(closed):
-    session = CloudflareSession(mode="curl_cffi", masked_names=("x-mine",))
     with pytest.raises(E.ConnectionError) as error:
-        session.get(f"http://{closed}/", timeout=5, headers={
-            "Referer": "http://user:pw@a.test/p?token=abc123&q=1", "X-Mine": "m", "X-Own": "1"})
+        CloudflareSession(mode="curl_cffi").get(f"http://{closed}/", timeout=5, headers={
+            "Referer": "http://user:pw@a.test/p?token=abc123&q=1", "X-Own": "1"})
     headers = error.value.request.headers
     assert headers["Referer"] == "http://***@a.test/p?token=***&q=1"
+    assert headers["X-Own"] == "1"
+
+
+def test_a_header_with_a_masked_name_is_left_out(closed):
+    with pytest.raises(E.ConnectionError) as error:
+        CloudflareSession(mode="curl_cffi", masked_names=("x-mine",)).get(
+            f"http://{closed}/", timeout=5, headers={"X-Mine": "m", "X-Own": "1"})
+    headers = error.value.request.headers
     assert "X-Mine" not in headers and headers["X-Own"] == "1"
 
 
@@ -294,6 +301,6 @@ def test_the_error_of_a_streamed_body_masks_the_names(base, monkeypatch, names):
     monkeypatch.setattr("curl_cffi.requests.Response.iter_content", cut)
     session = CloudflareSession(mode="curl_cffi", **{names: ("client_id",)})
     with pytest.raises(E.ConnectionError) as error:
-        session.get(base, stream=True, timeout=5).content
+        session.get(f"{base}/ok", stream=True, timeout=5).content
     assert "client_id=***" in str(error.value) and "abc123" not in str(error.value)
     assert error.value.__cause__ is None
