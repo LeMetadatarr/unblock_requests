@@ -93,8 +93,12 @@ real object with real `.text`, `.content`, `.json()`, and
   browser, and the archive is a single capture.
 - Cookies are not persisted from these fetches.
 
-The `requests` and `curl_cffi` modes are native and have none of these
-caveats.
+The `requests` mode is native and has none of these caveats.
+
+`curl_cffi`, the default mode, does not use `requests` adapters. An adapter that
+you mount, for example one with `Retry`, has no effect there, and the session
+logs one warning. `mode="requests"` uses the adapter, without the browser
+fingerprint.
 
 ## Timeouts
 
@@ -119,13 +123,14 @@ default:
   for the budget plus 30 seconds. A non-GET request goes to the site directly
   and uses the session default.
 - `wayback`: archive.org calls use a 30-second timeout, or `wayback_timeout`. A
-  lookup makes up to four calls, three forms of the address and the snapshot, so
-  with the default it can take 120 seconds after the live attempt. A call whose
-  https connection fails slowly, but not with a timeout, is sent again and can
-  take twice as long. The calls use https. When
-  the https connection or TLS fails, the same request goes over plain http, the
-  last try. A network that blocks https to the archive therefore sends the page
-  address in clear text. After a timeout there is no second try.
+  lookup makes up to four calls, three forms of the address and the snapshot,
+  and one more after a failed https call. With the default it can therefore take
+  150 seconds after the live attempt. The calls use https. When a call over
+  https fails for any reason but an error status, the same call goes over plain
+  http, the last try. A network that blocks https to the archive therefore sends
+  the page address in clear text. The rest of that lookup uses plain http only,
+  so a dead archive costs at most one wait more. The next lookup tries https
+  again.
 
 ## Driving the transports directly
 

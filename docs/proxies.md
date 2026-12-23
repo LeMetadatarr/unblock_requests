@@ -8,7 +8,8 @@ are the limits:
   The browser then connects directly, also to the hosts that a redirect leads to. See
   [Browsers](#browsers).
 - In the `requests` and `curl_cffi` modes, an `http://` page with only an `"https"` proxy goes
-  direct, as in `requests`.
+  direct, as in `requests`. This includes the `https` to `http` hop of a redirect. A session of
+  `anon_requests` does not go direct: it raises `ProxyError` for a hop that has no proxy.
 - The `requests` mode does not honour `curl_options={CurlOpt.PRE_PROXY: ...}`.
 
 ## Precedence

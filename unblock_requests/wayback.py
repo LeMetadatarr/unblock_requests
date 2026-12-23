@@ -1,6 +1,5 @@
 """Fetch the latest snapshot of a page from the Wayback Machine."""
 import re
-import time
 from typing import Callable
 
 import requests
@@ -40,7 +39,7 @@ def _url_variants(url: str):
             yield candidate
 
 
-def wayback_html(url: str, *, timeout: float = 30.0,
+def wayback_html(url: str, *, timeout: float | tuple | None = 30.0,
                  headers: dict | None = None,
                  get: Callable[..., Response] | None = None) -> str | None:
     """Return the latest Wayback Machine snapshot of *url* as raw HTML, or
@@ -49,7 +48,7 @@ def wayback_html(url: str, *, timeout: float = 30.0,
     ``requests.get`` work-alike) when the caller routes the fetches itself.
     A *url* or *headers* with a credential give ``None``: nothing is sent.
     Of *headers*, only the user agent and the ``Accept`` ones are sent.
-    A request whose https connection fails is sent again over plain http."""
+    When a request over https fails, it is sent again over plain http."""
     # callers patch the endpoint on the session module, which imports this one
     from unblock_requests.session import _WAYBACK_AVAILABLE_API
 
@@ -59,24 +58,22 @@ def wayback_html(url: str, *, timeout: float = 30.0,
                if isinstance(k, str) and k.lower() in _ARCHIVE_HEADERS}
     headers = headers or _DEFAULT_HEADERS
     get = get or requests.get
-    plain = False  # whether a request went over plain http
+    https_failed = False  # from then on this lookup uses plain http only
 
     def fetch(address: str, **kwargs) -> Response:
-        nonlocal plain
-        start = time.monotonic()
-        try:
-            return get(address, headers=headers, timeout=timeout, **kwargs)
-        except requests.ConnectionError as exc:
-            # an archive that used up the timeout is not waited for twice
-            if (not address.startswith("https://") or isinstance(exc, requests.Timeout)
-                    or time.monotonic() - start >= timeout):
-                raise
-            if not plain:
-                LOG.warning("archive.org is asked over plain http: https failed (%s)",
-                            type(exc).__name__)
-            plain = True
-            return get("http://" + address.removeprefix("https://"),
-                       headers=headers, timeout=timeout, **kwargs)
+        nonlocal https_failed
+        if address.startswith("https://"):
+            if not https_failed:
+                try:
+                    return get(address, headers=headers, timeout=timeout, **kwargs)
+                except requests.HTTPError:
+                    raise  # the archive answered
+                except OSError as exc:  # each error of requests is one
+                    https_failed = True
+                    LOG.warning("archive.org is asked over plain http: https failed (%s)",
+                                type(exc).__name__)
+            address = "http://" + address.removeprefix("https://")
+        return get(address, headers=headers, timeout=timeout, **kwargs)
 
     snap = None
     for candidate in _url_variants(url):

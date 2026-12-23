@@ -127,6 +127,8 @@ class CloudflareSession(_CurlFetch, requests.Session):
             adapter = _FamilyAdapter(ip_family)
             self.mount("https://", adapter)
             self.mount("http://", adapter)
+        self._own_adapters = list(self.adapters.values())
+        self._adapter_warned = False
         self.cf_mode = mode.lower() if mode else None
         self.flaresolverr_url = flaresolverr_url
         self.flaresolverr_timeout_ms = flaresolverr_timeout_ms
@@ -143,6 +145,9 @@ class CloudflareSession(_CurlFetch, requests.Session):
         self.timeout = timeout
         self.headers.update(_DEFAULT_HEADERS)
         self._curl: Any = None
+
+    #: ``anon_requests`` sets it on a session that must send nothing without a proxy
+    _anon_guarded = False
 
     def close(self) -> None:
         """Close the underlying ``requests`` adapters *and* the lazily-created
@@ -324,6 +329,17 @@ class CloudflareSession(_CurlFetch, requests.Session):
             kwargs["proxies"] = {"http": own, "https": own}
         return _mark_live(super().send(request, **kwargs))
 
+    def _warn_unused_adapter(self, url: str) -> None:
+        """Say once that curl_cffi leaves the caller's adapter for *url* unused."""
+        adapter = next((a for prefix, a in self.adapters.items()
+                        if url.lower().startswith(prefix.lower())), None)
+        if self._adapter_warned or adapter is None or adapter in self._own_adapters:
+            return
+        self._curl_session()  # ImportError: requests sends, and the adapter applies
+        self._adapter_warned = True
+        LOG.warning("the %s mounted on this session is not used in curl_cffi mode",
+                    type(adapter).__name__)
+
     def _via_wayback(self, url: str, proxies: dict | None = None) -> Response | None:
         def get(archive_url: str, **kwargs: Any) -> Response:
             # a proxied request stays proxied on its way to the archive, also when
@@ -396,6 +412,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
                 resp = self._via_browserless(full)
             elif mode == "curl_cffi":
                 try:
+                    self._warn_unused_adapter(full)
                     resp = self._via_curl(method, url, **kwargs)
                 except ImportError:
                     resp = super().request(method, url, **kwargs)  # curl_cffi absent
