@@ -29,8 +29,8 @@ class _CurlBody(io.RawIOBase):
 
     decode_content = True
 
-    def __init__(self, reply: Any) -> None:
-        self._reply = reply
+    def __init__(self, reply: Any, names: frozenset) -> None:
+        self._reply, self._names = reply, names
         self._chunks = reply.iter_content()
         self._held = b""
 
@@ -41,7 +41,7 @@ class _CurlBody(io.RawIOBase):
             from curl_cffi import CurlError  # type: ignore[import]
             if not isinstance(error, CurlError):
                 raise requests.ConnectionError(str(error)) from None
-            message = redact_url_secrets(str(error))
+            message = redact_url_secrets(str(error), self._names)
             translated = as_requests(error, message=message, body=True)
             raise translated from (error if message == str(error) else None)
 
@@ -276,7 +276,7 @@ class _CurlFetch:
             reason=cr.reason or "OK")
         if "stream" in send:
             resp._content, resp._content_consumed = False, False
-            resp.raw = _CurlBody(cr)
+            resp.raw = _CurlBody(cr, self._hidden_names)
         resp.request = prepared
         return dispatch_hook("response", prepared.hooks, resp, **settings)
 
@@ -323,10 +323,14 @@ class _CurlFetch:
 
     def _request_of(self, method: str, url: str, sent: dict):
         """The request of an error: the headers that were sent, without those
-        that hold a credential, and no body."""
-        headers = {k: v for k, v in (sent.get("headers") or {}).items() if v is not None
+        that hold a credential, with the credentials of URLs in the others
+        masked, and no body."""
+        names = self._hidden_names
+        headers = {k: redact_url_secrets(v.decode("latin-1") if isinstance(v, bytes) else v,
+                                         names)
+                   for k, v in (sent.get("headers") or {}).items() if v is not None
                    and k.lower() not in ("authorization", "cookie", "proxy-authorization")
-                   and not is_secret_name(k, self.secret_names)}
+                   and not is_secret_name(k, names)}
         try:
             return requests.Request(method.upper(), url, headers=headers,
                                     params=sent.get("params")).prepare()

@@ -110,6 +110,9 @@ class CloudflareSession(_CurlFetch, requests.Session):
                                  request is never sent to the Wayback Machine or
                                  through rotating proxies. Names are matched by
                                  word: ``key``, ``token``, ``auth`` and the like.
+        masked_names:            more names that are masked in logs and errors,
+                                 and change nothing else, such as a public
+                                 ``client_id``.
         private:                 treat every request as carrying a credential,
                                  for a key in the path that no name shows. Also
                                  an argument of one request:
@@ -132,6 +135,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
                  ip_family: str | None = None,
                  timeout: float | None = None,
                  secret_names: Iterable[str] = (),
+                 masked_names: Iterable[str] = (),
                  private: bool = False,
                  proxy_secrets: bool = False) -> None:
         super().__init__()
@@ -160,6 +164,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
         self.flaresolverr_fallback = flaresolverr_fallback
         self.impersonate = impersonate
         self.secret_names = frozenset(n.lower() for n in secret_names)
+        self.masked_names = frozenset(n.lower() for n in masked_names)
         self.private = private
         self.proxy_secrets = proxy_secrets
         self.env_prefix = env_prefix
@@ -169,6 +174,11 @@ class CloudflareSession(_CurlFetch, requests.Session):
         self._curl_lock = threading.Lock()
         self._hop = _Hop()
         self.cookies = SessionJar()
+
+    @property
+    def _hidden_names(self) -> frozenset:
+        """The names whose values are masked in logs and errors."""
+        return self.secret_names | self.masked_names
 
     #: ``anon_requests`` sets it on a session that must send nothing without a proxy
     _anon_guarded = False
@@ -415,7 +425,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
                 resp.raw = io.BytesIO(resp.content)  # a solver or archive page
             return _mark_live(resp)
         except Exception as exc:
-            _scrub(exc, self.secret_names, private, secret)
+            _scrub(exc, self._hidden_names, private, secret)
             raise
 
     def _dispatch(self, method: str, url: str, secret: bool, **kwargs) -> Response:
@@ -493,6 +503,6 @@ class CloudflareSession(_CurlFetch, requests.Session):
                 resp = self._via_wayback(full, proxies)
                 if resp is not None:
                     LOG.warning("the live request failed, so an archived page answers "
-                                "for %s", redact_url_secrets(full, self.secret_names))
+                                "for %s", redact_url_secrets(full, self._hidden_names))
                     return resp
             raise
