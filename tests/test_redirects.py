@@ -31,7 +31,7 @@ def server():
             body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
             hits.append(SimpleNamespace(method=self.command, path=self.path, body=body,
                                         type=self.headers.get("Content-Type"),
-                                        cookie=self.headers.get("Cookie")))
+                                        cookie="; ".join(self.headers.get_all("Cookie") or []) or None))
             if self.path.startswith("/slow"):
                 time.sleep(0.7)
             status, location, *cookie = routes.get(self.path, (200, None))
@@ -157,7 +157,7 @@ def test_safe_redirects_of_curl_cffi_stay_with_libcurl():
 def test_a_cookie_header_goes_with_the_cookies_of_a_redirect(server, session):
     server.routes["/a"] = (302, "/b", "r=1; Path=/")
     session.get(f"{server.url}/a", headers={"Cookie": "own=1"}, timeout=5)
-    assert [h.cookie for h in server.hits] == ["own=1", "own=1; r=1"]
+    assert [sorted(h.cookie.split("; ")) for h in server.hits] == [["own=1"], ["own=1", "r=1"]]
 
 
 def test_a_pinned_session_refuses_a_mapped_literal_in_a_redirect_target():
@@ -174,6 +174,7 @@ def test_a_pinned_session_refuses_a_mapped_literal_in_a_redirect_target():
             return reply
 
     session = CloudflareSession(mode="curl_cffi", ip_family="ipv6")
+    session.proxies = {"http": "http://127.0.0.1:9"}  # the session follows the redirect
     session._curl = Curl()
     with pytest.raises(requests.ConnectionError):
         session.get("http://site.invalid/")

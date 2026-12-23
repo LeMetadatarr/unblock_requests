@@ -44,22 +44,22 @@ Keys can be a scheme (`http`, `https`), `all`, or a scheme and a host
 
 `curl_options` also sets the proxy in the `requests` mode and in `send()`.
 
-### Redirects and cookies in curl_cffi mode
+### Redirects in curl_cffi mode
 
-The session follows the redirects itself, so each hop gets its own proxy and cookies, as in
-`requests`. A redirect to another host does not carry a `Cookie` or `Authorization` header that
-you set. A redirect to the same host carries your `Cookie` header only without a proxy. No
-redirect carries your `Proxy-Authorization` header.
+With a proxy in the session, the request or the environment, the session follows the redirects
+itself, so each hop gets its own proxy, as in `requests`. As in `requests`, a redirect does not carry a `Cookie` or `Proxy-Authorization`
+header that you set, and a redirect to another host does not carry `Authorization` or `Host`.
+A redirect to another host also drops the `cookies=` of the request. An `Authorization` header
+that a redirect drops stays dropped, also when a later hop returns to the first host. The
+session refuses a redirect to
+a scheme other than `http` or `https`. One `timeout` covers all the hops (see
+[Timeouts](advanced.md#timeouts)). Without a proxy, libcurl follows the redirects.
 
-Each hop sends the cookies of `session.cookies` and `cookies=` that the domain and path rules of
-`requests` give it, and `session.cookies` keeps the cookies of each reply. A cookie without a
-domain, as `cookies=` or `session.cookies.set(name, value)` make it, does not follow a redirect
-to another host. A `Cookie` header that you set goes together with these cookies.
+### Cookies in curl_cffi mode
 
-Without a proxy, libcurl follows the redirects for `allow_redirects="safe"`.
-
-The session refuses a redirect to a scheme other than `http` or `https`. One `timeout` covers
-all the hops (see [Timeouts](advanced.md#timeouts)).
+libcurl sends the cookies of `session.cookies` by their domain, path, secure flag and expiry, and
+`session.cookies` keeps the cookies of each reply. A cookie without a domain goes only to the
+host of the request.
 
 ## Browsers
 
