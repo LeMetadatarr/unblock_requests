@@ -301,6 +301,6 @@ def test_the_error_of_a_streamed_body_masks_the_names(base, monkeypatch, names):
     monkeypatch.setattr("curl_cffi.requests.Response.iter_content", cut)
     session = CloudflareSession(mode="curl_cffi", **{names: ("client_id",)})
     with pytest.raises(E.ConnectionError) as error:
-        session.get(f"{base}/cut", stream=True, timeout=5).content  # any reply: the read is replaced
+        session.get(f"{base}/late-encoding", stream=True, timeout=5).content  # CSV: request() reads none
     assert "client_id=***" in str(error.value) and "abc123" not in str(error.value)
     assert error.value.__cause__ is None
