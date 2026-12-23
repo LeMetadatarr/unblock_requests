@@ -19,6 +19,8 @@ from requests.structures import CaseInsensitiveDict
 from requests.utils import get_netrc_auth, requote_uri, resolve_proxies, select_proxy
 
 from unblock_requests.base import LOG, SessionJar, _full_url, _make_response, _with_scheme
+from unblock_requests.credentials import is_secret_name, redact_url_secrets
+from unblock_requests.curl_errors import as_requests
 
 
 class _CurlBody(io.RawIOBase):
@@ -36,7 +38,12 @@ class _CurlBody(io.RawIOBase):
         try:
             return next(self._chunks, None)
         except Exception as error:  # as requests reports a cut or stalled body
-            raise requests.ConnectionError(str(error)) from None
+            from curl_cffi import CurlError  # type: ignore[import]
+            if not isinstance(error, CurlError):
+                raise requests.ConnectionError(str(error)) from None
+            message = redact_url_secrets(str(error))
+            translated = as_requests(error, message=message, body=True)
+            raise translated from (error if message == str(error) else None)
 
     def peek(self, size: int) -> tuple[bytes, bool]:
         """The first bytes, and whether they are the whole body. They stay unread."""
@@ -303,8 +310,36 @@ class _CurlFetch:
             if secret:  # libcurl quotes a proxy URL that it cannot use
                 error.args = tuple(a.replace(secret, "***") if isinstance(a, str) else a
                                    for a in error.args)
-                error.__cause__, error.__suppress_context__ = None, True
-            raise
+                error.__cause__, error.__context__ = None, None
+            if isinstance(error, ImportError):
+                raise
+            from curl_cffi import CurlError  # type: ignore[import]
+            if not isinstance(error, CurlError):
+                raise
+            raise as_requests(
+                error, message=str(error), proxy=proxy,
+                response=self._reply_of(error),
+                request=self._request_of(method, url, kwargs)) from error
+
+    def _request_of(self, method: str, url: str, sent: dict):
+        """The request of an error: the headers that were sent, without those
+        that hold a credential, and no body."""
+        headers = {k: v for k, v in (sent.get("headers") or {}).items() if v is not None
+                   and k.lower() not in ("authorization", "cookie", "proxy-authorization")
+                   and not is_secret_name(k, self.secret_names)}
+        try:
+            return requests.Request(method.upper(), url, headers=headers,
+                                    params=sent.get("params")).prepare()
+        except (requests.RequestException, ValueError):
+            return requests.Request(method.upper(), url, headers=headers)
+
+    @staticmethod
+    def _reply_of(error: Exception) -> Response | None:
+        reply = getattr(error, "response", None)
+        if reply is None or not reply.status_code:
+            return None
+        return _make_response(reply.url, content=reply.content, status=reply.status_code,
+                              headers=dict(reply.headers), reason=reply.reason or "")
 
     def _forget_request_cookies(self, reply: Any, given: Any) -> None:
         """curl_cffi before 0.16 writes ``cookies=`` into the jar. Drop them,

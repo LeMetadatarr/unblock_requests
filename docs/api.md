@@ -83,6 +83,32 @@ The text of an exception that `request()` raises shows the URL with these values
 masked. `exc.request` and `exc.response` keep the real URL, and so does the
 message of `response.raise_for_status()`.
 
+### Errors
+
+In `curl_cffi` mode a failure raises an error that is of two classes: the class that
+`requests` raises for it, and the class of `curl_cffi`. So `except requests.RequestException`
+and `except curl_cffi.requests.RequestsError` both catch it, and `__cause__` holds the error
+of `curl_cffi`.
+
+| Failure | `requests.exceptions` class |
+|---|---|
+| Connection refused, reset or closed, DNS failure | `ConnectionError` |
+| Proxy that cannot be reached or refuses | `ProxyError` |
+| TLS failure | `SSLError` |
+| Time limit before there is a connection, or after | `ConnectTimeout`, `ReadTimeout` |
+| Too many redirects | `TooManyRedirects` |
+| Body that stops early | `ChunkedEncodingError` |
+| Body that cannot be decoded | `ContentDecodingError` |
+| URL or scheme that cannot be used | `InvalidURL`, `InvalidSchema` |
+| Other | `RequestException` |
+
+A header value that contains a line break gives `InvalidHeader`.
+
+An error of a streamed body is also a `requests.ConnectionError`. `exc.request` has no body.
+`exc.request.headers` holds only headers that were sent. It does not hold `Authorization`,
+`Cookie`, `Proxy-Authorization` or a header that `secret_names` names.
+An error whose text holds a credential has no `__cause__`.
+
 ### Mode resolution (explicit, then env, then auto)
 
 1. The `mode` kwarg, if given.
@@ -120,7 +146,7 @@ Always a real `requests.Response`:
   body as it arrives: `iter_content`, `iter_lines`, `raw`, `close` and the
   `with` block work as in `requests`. `raw` gives bytes with the
   `Content-Encoding` already removed. A body that stops early raises
-  `requests.ConnectionError`. To find a block page, the session looks at the
+  `requests.exceptions.ChunkedEncodingError`, which is also a `requests.ConnectionError` here. To find a block page, the session looks at the
   first 32 KiB of an HTML reply; these bytes stay in the response.
 - `wayback`, `flaresolverr`, and `browserless` modes return a response
   synthesized from the fetched HTML: `status_code=200`, or the status that a
