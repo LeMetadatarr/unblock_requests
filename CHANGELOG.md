@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.1a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.3.1a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.3.0a1...1.3.1a1)
+
+**Merged pull requests:**
+
+- fix: raise for a challenge or block page that flaresolverr mode returns [\#78](https://github.com/LeMetadatarr/unblock_requests/pull/78) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.3.0a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.3.0a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.2.5a1...1.3.0a1)
