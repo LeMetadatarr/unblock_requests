@@ -14,8 +14,8 @@ dependencies = ["requests>=2.28"]
 
 [project.optional-dependencies]
 stealth = ["curl-cffi"]
-anon = ["anon_requests>=2.0.0a1"]
-test = ["pytest", "curl-cffi", "anon_requests>=2.0.0a1"]
+anon = ["anon_requests>=1.0.2a1"]
+test = ["pytest", "curl-cffi", "anon_requests>=1.0.2a1"]
 
 [project.urls]
 Homepage = "https://github.com/LeMetadatarr/unblock_requests"

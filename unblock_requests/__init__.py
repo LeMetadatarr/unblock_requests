@@ -27,14 +27,10 @@ Modes (``mode=`` kwarg, or the ``<PREFIX>_TRANSPORT`` env var):
 ``flaresolverr_url`` (kwarg or ``<PREFIX>_FLARESOLVERR_URL``) selects
 FlareSolverr automatically.
 """
-from unblock_requests.session import (
-    CloudflareSession,
-    is_blocked,
-    is_challenge,
-    wayback_html,
-    wayback_raw_url,
-)
+from unblock_requests.detection import is_blocked, is_challenge
+from unblock_requests.session import CloudflareSession
 from unblock_requests.version import __version__
+from unblock_requests.wayback import wayback_html, wayback_raw_url
 
 # Convenience alias — read as "a Session, but cloudflare-aware".
 Session = CloudflareSession
