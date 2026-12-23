@@ -17,7 +17,8 @@ from unblock_requests.credentials import (_COOKIE_NAME, _COOKIE_VALUE, _PUBLIC_C
                                           _body_has_secret, _has_secret, _scrub,
                                           is_secret_name, redact_url_secrets)  # noqa: F401
 from unblock_requests.curl import _CurlFetch
-from unblock_requests.detection import _block_page, _html, is_blocked, is_challenge
+from unblock_requests.detection import (_block_page, _html, _solver_blocked, is_blocked,
+                                        is_challenge)
 from unblock_requests.ip_family import _SOURCE_ADDRESSES, _FamilyAdapter
 from unblock_requests.wayback import _Snapshot, wayback_html, wayback_raw_url  # noqa: F401
 
@@ -516,6 +517,10 @@ class CloudflareSession(_CurlFetch, requests.Session):
                 proxied = self._via_proxies(method, url, **kwargs)
                 if proxied is not None:
                     return proxied
+            if mode == "flaresolverr" and is_get and _solver_blocked(resp.text):
+                error = RuntimeError("bot challenge served")
+                error.response = resp  # for a page that the check takes for a block by mistake
+                raise error
             return resp
         except Exception:
             if is_get and not secret and self._do_wayback_fallback():

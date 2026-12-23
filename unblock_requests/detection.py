@@ -1,5 +1,6 @@
 """Whether a reply is a challenge or block page instead of the page."""
 import html
+import json
 import re
 
 from requests.models import Response
@@ -162,6 +163,23 @@ def _html(resp: Response) -> bool:
     """An HTML reply, or one with no content type: the only kind a block page comes as."""
     content_type = resp.headers.get("Content-Type", "").lower()
     return not content_type or "html" in content_type
+
+
+# how a browser shows a JSON reply
+_PRE_BODY = re.compile(r"<body[^<>]*>\s*<pre[^<>]*>([^<]*)</pre>", re.IGNORECASE)
+
+
+def _solver_blocked(text: str) -> bool:
+    """Whether the page that a solver gives is a challenge or block page. A JSON
+    reply is not one, as in the other modes."""
+    shown = _PRE_BODY.search(text)
+    if shown and (body := html.unescape(shown[1]).strip()).startswith(("{", "[")):
+        try:
+            json.loads(body)
+            return False
+        except ValueError:
+            pass
+    return is_challenge(text) or is_blocked(text)
 
 
 def _block_page(resp: Response) -> bool:

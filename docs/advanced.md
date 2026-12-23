@@ -66,11 +66,28 @@ is enough alone. The `jsd` script that Cloudflare adds to normal pages does not 
 FlareSolverr itself reports status 200 for every page, so its answer is judged by the
 content.
 
-On a live **GET**:
+On a **GET**:
 
 - A detected challenge or soft block is a failure. It triggers the FlareSolverr escalation
   and/or the Wayback fallback if enabled, and raises `RuntimeError` otherwise.
+- In `flaresolverr` mode the solved page is checked too. The free proxies (on a 429) and the
+  Wayback fallback run first, if enabled. Then `RuntimeError("bot challenge served")` is
+  raised. `error.response` holds the solved page, for a page that the check takes for a block
+  by mistake. A JSON reply that the browser shows as a page is not judged.
 - An ordinary 4xx/5xx that is neither is returned. The library never masks a genuine 404.
+
+```python
+try:
+    r = s.get(url)
+except RuntimeError as error:
+    r = getattr(error, "response", None)  # the solved page, in flaresolverr mode
+    if r is None:
+        raise
+```
+
+The reply to another method is not checked. The check exists to start the fallbacks, and
+they are for a GET only: the solver and the archive cannot send another method. Such a
+reply comes back as it is, also when it is a block page.
 
 Pre-check the body yourself if you need finer control:
 
