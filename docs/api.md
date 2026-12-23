@@ -122,7 +122,8 @@ address inside a parameter is masked too, also percent-encoded once or more:
 A pattern changes only what is shown: the request, the archive address and
 `exc.request.url` hold the real value. It masks the text of an error that
 `request()` raises, the log line of an archived answer and the URLs in the
-headers of `exc.request`. It does not mask the logs of `urllib3` or `curl`, or
+headers of `exc.request`. In `curl_cffi` mode it masks a match in any header of
+`exc.request`. It does not mask the logs of `urllib3` or `curl`, or
 the message of `response.raise_for_status()`. A pattern that is not valid raises
 `re.error` when the session is made. A bytes pattern raises `TypeError`.
 

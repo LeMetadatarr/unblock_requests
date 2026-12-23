@@ -84,10 +84,10 @@ def test_a_refused_connection(closed, mode):
     session = CloudflareSession(mode=mode, masked_patterns=PATTERN)
     with pytest.raises(requests.ConnectionError) as error:
         session.get(f"http://{closed}/{TOKEN_PATH}", timeout=5,
-                    headers={"Referer": TRACK, "X-Own": "/s-kept"})
+                    headers={"Referer": TRACK, "X-Own": "kept"})
     assert "Dummy1" not in "".join(traceback.format_exception(error.value))
     assert error.value.request.headers["Referer"] == "https://site.test/artist/track***"
-    assert error.value.request.headers["X-Own"] == "/s-kept"
+    assert error.value.request.headers["X-Own"] == "kept"
     assert error.value.request.url == f"http://{closed}/{TOKEN_PATH}"
 
 
