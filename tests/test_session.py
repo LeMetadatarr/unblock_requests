@@ -43,6 +43,47 @@ def test_both_archive_fetches_use_https():
         "https://web.archive.org/web/2020id_/http://a.example/"]
 
 
+def _failing_https(asked, error, wait=0.0):
+    """An archive whose https connection fails with *error* and whose http works."""
+    def get(url, **kwargs):
+        asked.append(url)
+        if url.startswith("https://"):
+            time.sleep(wait)
+            raise error
+        snapshot = {"available": True,
+                    "url": "http://web.archive.org/web/2020/http://a.example/"}
+        return SimpleNamespace(
+            json=lambda: {"archived_snapshots": {"closest": snapshot}},
+            text="page", raise_for_status=lambda: None)
+    return get
+
+
+@pytest.mark.parametrize("error", [requests.ConnectionError(), requests.exceptions.SSLError(),
+                                   requests.exceptions.ProxyError()])
+def test_http_is_the_last_try_when_https_cannot_connect(error, caplog):
+    asked = []
+    assert wayback_html("http://a.example/", get=_failing_https(asked, error)) == "page"
+    assert asked == [
+        "https://archive.org/wayback/available",
+        "http://archive.org/wayback/available",
+        "https://web.archive.org/web/2020id_/http://a.example/",
+        "http://web.archive.org/web/2020id_/http://a.example/"]
+    assert [r.getMessage() for r in caplog.records] == [
+        f"archive.org is asked over plain http: https failed ({type(error).__name__})"]
+
+
+@pytest.mark.parametrize("error, timeout, wait", [
+    (requests.exceptions.ConnectTimeout(), 30.0, 0.0),
+    (requests.exceptions.ReadTimeout(), 30.0, 0.0),
+    (requests.exceptions.ProxyError(), 0.05, 0.06),  # a timeout inside the proxy
+])
+def test_a_timeout_over_https_is_not_tried_again(error, timeout, wait):
+    asked = []
+    get = _failing_https(asked, error, wait)
+    assert wayback_html("http://a.example/", get=get, timeout=timeout) is None
+    assert asked and all(url.startswith("https://") for url in asked)
+
+
 def test_is_a_requests_session():
     s = CloudflareSession()
     assert isinstance(s, requests.Session)
