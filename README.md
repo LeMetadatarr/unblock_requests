@@ -94,14 +94,15 @@ needs the `[anon]` extra):
 pip install unblock_requests[anon]            # pulls anon_requests
 
 export UNBLOCK_REQUESTS_PROXY_ON_429=1        # enable the fallback
-export UNBLOCK_REQUESTS_PROXY_RETRIES=5       # rotated IPs to try (default 5)
+export UNBLOCK_REQUESTS_PROXY_RETRIES=5       # proxied requests to make (default 5)
 # per-client override: use the session's env_prefix, e.g. PYDISCOGS_PROXY_ON_429=1
 ```
 
-On a 429 the session retries through `anon_requests` rotating proxies, using a
-fresh source IP per attempt, and returns the first non-429 response. If
-`anon_requests` is absent or no proxy succeeds, it returns the original 429
-unchanged. This is the standard way every `clients/` scraper handles rate
+On a 429 the session retries through `anon_requests` rotating proxies, and returns the first
+non-429 response. With `anon_requests` 2.0, each retry tries up to 10 proxies until one answers.
+So the default of 5 retries makes up to 50 attempts. If no attempt succeeds, the session returns
+the original 429 unchanged. If the retry cannot start, it also logs a warning that names the
+cause: `anon_requests` is missing or too old, or no proxy was found. This is the standard way every `clients/` scraper handles rate
 limits, with no per-repo code, since they all transit `CloudflareSession`.
 
 ## Install

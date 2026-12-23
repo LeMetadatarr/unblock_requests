@@ -2,20 +2,31 @@
 import requests
 from requests.models import Response
 
+from unblock_requests.base import LOG
+
 
 def fetch(method: str, url: str, *, headers: dict, tries: int, send: dict) -> Response | None:
-    """The first reply that is not a 429, each attempt from another source IP. ``None``
-    if anon_requests is unavailable or no proxy succeeds. Plain ``requests`` sessions
+    """The first reply that is not a 429, or ``None`` if there is none. A warning
+    names why the retry could not start. Plain ``requests`` sessions
     are behind the proxies (no recursion back into CloudflareSession). *send* holds
     the keyword arguments of the request."""
     try:
         from anon_requests import ProxyType, RotatingProxySession
-    except ImportError:
+    except ImportError as error:
+        LOG.warning("429 not retried through proxies: anon_requests cannot be "
+                    "imported (%s)", error)
         return None
     try:
         rps = RotatingProxySession(proxy_type=ProxyType.SOCKS5, validate=True,
                                    session_factory=requests.Session)
-    except Exception:
+    except TypeError:  # before 1.0 it has no session_factory
+        LOG.warning("429 not retried through proxies: the installed anon_requests "
+                    "is too old, install anon_requests>=2.0.0a1")
+        return None
+    except Exception as error:
+        # the type only: the text of a proxy error can quote its password
+        LOG.warning("429 not retried through proxies: no proxy found (%s)",
+                    type(error).__name__)
         return None
     try:
         rps.headers.update(headers)

@@ -77,18 +77,26 @@ extra):
 ```bash
 pip install unblock_requests[anon]
 export UNBLOCK_REQUESTS_PROXY_ON_429=1     # or <PREFIX>_PROXY_ON_429 per client
-export UNBLOCK_REQUESTS_PROXY_RETRIES=5    # rotated IPs to try (default 5)
+export UNBLOCK_REQUESTS_PROXY_RETRIES=5    # proxied requests to make (default 5)
 ```
 
 When a request comes back `429`, the session retries it through an
-`anon_requests` `RotatingProxySession`, using a new source IP per attempt, and
-returns the first non-429 response. If `anon_requests` is not installed, or
-every proxy is also limited, the session returns the original `429` unchanged,
-so enabling this can only help. Normal, non-429 traffic never touches the
+`anon_requests` `RotatingProxySession`, and returns the first non-429 response.
+If no attempt succeeds, the session returns the original `429` unchanged, so
+enabling this can only help. Normal, non-429 traffic never touches the
 proxy pool, so there is no speed cost on the common path. A request that already has a proxy
 is not retried this way (see [proxies.md](proxies.md)). The session reads
 `<PREFIX>_PROXY_ON_429` and `<PREFIX>_PROXY_RETRIES` from its own
 `env_prefix`, so each `clients/` scraper can be toggled independently.
+
+`PROXY_RETRIES` counts requests to `anon_requests`, not proxies. With
+`anon_requests` 2.0, one request tries up to 10 proxies, and stops at the first
+proxy that gives an answer. A 429 is an answer. So the default of 5 makes from 5
+to 50 proxied attempts.
+
+If the retry cannot start, the `unblock_requests` logger gives a warning with
+the cause: `anon_requests` is missing or older than 2.0, or no proxy was found.
+The warning shows no proxy address or password.
 
 ---
 [← Transports](transports.md) · [Home](../README.md) · [Advanced →](advanced.md)
