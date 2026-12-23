@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.5a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.2.5a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.2.4a1...1.2.5a1)
+
+**Merged pull requests:**
+
+- fix: mask credentials in the header values of errors, and add masked\_names [\#73](https://github.com/LeMetadatarr/unblock_requests/pull/73) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.2.4a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.2.4a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.2.3a1...1.2.4a1)
