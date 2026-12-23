@@ -1,8 +1,11 @@
 """Which requests carry a credential, and how the text of an error hides it."""
+import copy
 import json
 import re
-from typing import Any
+from typing import Any, Iterable
 from urllib.parse import parse_qsl, unquote, unquote_plus, urlsplit
+
+import requests
 
 
 _SECRET_WORDS = frozenset("""key keys apikey accesskey secretkey appkey authkey consumerkey
@@ -28,6 +31,7 @@ _IMAGE = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg")
 # a second cookie can hide behind a comma, a space or a control character
 _COOKIE_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 _COOKIE_VALUE = re.compile(r"[^\x00-\x20\x7f-\x9f,;]*")
+_ESCAPES = re.compile(r"(?:%[0-9A-Fa-f]{2})+")
 
 
 def is_secret_name(name: str | bytes, extra: frozenset = frozenset()) -> bool:
@@ -99,28 +103,82 @@ def _body_has_secret(data: Any, json_body: Any, files: Any, names: frozenset) ->
     return not isinstance(data, dict) or walk(data)
 
 
+def _mask_patterns(text: str, patterns: Iterable[re.Pattern]) -> str:
+    """*text* with each match of *patterns* masked, also a match that shows only
+    after percent-decoding, once or more."""
+    spans: list[tuple[int, int]] = []
+    view, at = text, list(range(len(text) + 1))  # at[i]: where view[i] starts in text
+    while True:
+        for pattern in patterns:
+            spans += [(at[m.start()], at[m.end()]) for m in pattern.finditer(view) if m[0]]
+        plain, starts, end = [], [], 0
+        for run in _ESCAPES.finditer(view):
+            plain.append(view[end:run.start()])
+            starts += at[end:run.start()]
+            i, end = run.start(), run.end()
+            raw = bytes.fromhex(run[0].replace("%", ""))
+            for char in raw.decode("utf-8", "surrogateescape"):
+                plain.append(char)
+                starts.append(at[i])
+                i += 3 * len(char.encode("utf-8", "surrogateescape"))
+        if not end:
+            break
+        view, at = "".join(plain) + view[end:], starts + at[end:]
+    shown, end = [], 0
+    for start, stop in sorted(spans):
+        if start >= end:
+            shown += [text[end:start], "***"]
+        end = max(end, stop)
+    return "".join(shown) + text[end:]
+
+
 def redact_url_secrets(text: str, names: frozenset = frozenset(),
-                       private: bool = False) -> str:
+                       private: bool = False,
+                       patterns: Iterable[re.Pattern] = ()) -> str:
     """*text* with the credentials of the URLs in it masked: userinfo, secret
     parameters and token-like path segments. *private* masks all that follows
-    the host."""
+    the host. Each match of *patterns* is masked too."""
     def param(m: re.Match) -> str:
         secret = is_secret_name(unquote_plus(m[2]), names) or _random_token(m[3])
         return f"{m[1]}{m[2]}=***" if secret and m[3] else m[0]
 
     text = re.sub(r"(://)[^/?#\s'\"]+@", r"\1***@", text)
     if private:
-        return re.sub(r"(https?://[^/?#\s'\"]+|url: )[/?#][^\s'\"]*", r"\1/***", text)
+        text = re.sub(r"(https?://[^/?#\s'\"]+|url: )[/?#][^\s'\"]*", r"\1/***", text)
+        return _mask_patterns(text, patterns)
     text = re.sub(r"([?&;#])([^=&;#?/\s'\"]+)=([^&;#\s'\"]*)", param, text)
-    return re.sub(r"(?<=[^/]/)[^/?#;\s'\"()]+",
+    text = re.sub(r"(?<=[^/]/)[^/?#;\s'\"()]+",
                   lambda m: "***" if _random_token(unquote(m[0])) else m[0], text)
+    return _mask_patterns(text, patterns)
 
 
-def _scrub(exc: BaseException, names: frozenset, private: bool, secret: bool) -> None:
-    """Mask credentials in the text of *exc*. ``exc.request`` and
-    ``exc.response`` stay as they are, for the caller."""
+def _mask_headers(exc: BaseException, names: frozenset,
+                  patterns: Iterable[re.Pattern]) -> None:
+    """Mask the credentials of the URLs in the headers of ``exc.request``. It
+    becomes a copy, so the request of a response stays as it was sent."""
+    if not isinstance(exc, requests.RequestException) or exc.request is None:
+        return
+    masked = {}
+    for name, value in (exc.request.headers or {}).items():
+        text = value.decode("latin-1") if isinstance(value, bytes) else value
+        if "://" in text:
+            clean = redact_url_secrets(text, names, patterns=patterns)
+            if clean != text:
+                masked[name] = clean
+    if masked:
+        exc.request = copy.copy(exc.request)
+        exc.request.headers = exc.request.headers.copy()
+        exc.request.headers.update(masked)
+
+
+def _scrub(exc: BaseException, names: frozenset, private: bool, secret: bool,
+           patterns: Iterable[re.Pattern] = ()) -> None:
+    """Mask credentials in the text of *exc* and in the headers of its request.
+    The URL of ``exc.request`` and ``exc.response`` stay as they are, for the
+    caller."""
+    _mask_headers(exc, names, patterns)
     text = str(exc)
-    clean = redact_url_secrets(text, names, private)
+    clean = redact_url_secrets(text, names, private, patterns)
     if clean != text:
         exc.args = (clean,)
         if isinstance(exc, OSError) and exc.strerror is not None:

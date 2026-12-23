@@ -1,6 +1,7 @@
 """The ``CloudflareSession`` drop-in, which chooses how to fetch each request."""
 import io
 import os
+import re
 import threading
 from http.cookiejar import CookieJar
 from importlib import metadata
@@ -126,6 +127,9 @@ class CloudflareSession(_CurlFetch, requests.Session):
         masked_names:            more names that are masked in logs and errors,
                                  and change nothing else, such as a public
                                  ``client_id``.
+        masked_patterns:         regular expressions; each match is masked in
+                                 logs and errors, also percent-encoded, such as
+                                 a token in a path. They change nothing else.
         private:                 treat every request as carrying a credential,
                                  for a key in the path that no name shows. Also
                                  an argument of one request:
@@ -150,7 +154,8 @@ class CloudflareSession(_CurlFetch, requests.Session):
                  secret_names: Iterable[str] = (),
                  masked_names: Iterable[str] = (),
                  private: bool = False,
-                 proxy_secrets: bool = False) -> None:
+                 proxy_secrets: bool = False,
+                 masked_patterns: Iterable[str | re.Pattern] = ()) -> None:
         super().__init__()
         if mode is not None and mode.lower() not in _VALID_MODES:
             raise ValueError(f"mode must be one of {sorted(_VALID_MODES)} or None, got {mode!r}")
@@ -158,6 +163,15 @@ class CloudflareSession(_CurlFetch, requests.Session):
             raise ValueError(f"ip_family must be 'ipv4', 'ipv6' or None, got {ip_family!r}")
         if ip_family and mode and mode.lower() not in _DIRECT_MODES:
             raise ValueError(f"ip_family cannot be combined with mode {mode!r}")
+        for option, value in (("secret_names", secret_names), ("masked_names", masked_names),
+                              ("masked_patterns", masked_patterns)):
+            # a string would be read letter by letter, and hide nothing
+            if isinstance(value, (str, bytes, re.Pattern)):
+                raise TypeError(f"{option} takes a list or tuple, not one value: "
+                                f"write {option}=({value!r},)")
+        self.masked_patterns = tuple(re.compile(p) for p in masked_patterns)
+        if not all(isinstance(p.pattern, str) for p in self.masked_patterns):
+            raise TypeError("masked_patterns takes text patterns, not bytes")
         self.ip_family = ip_family
         self.curl_options = dict(curl_options) if curl_options else None
         if ip_family:
@@ -439,7 +453,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
                 resp.raw = io.BytesIO(resp.content)  # a solver or archive page
             return _mark_live(resp)
         except Exception as exc:
-            _scrub(exc, self._hidden_names, private, secret)
+            _scrub(exc, self._hidden_names, private, secret, self.masked_patterns)
             raise
 
     def _dispatch(self, method: str, url: str, secret: bool, **kwargs) -> Response:
@@ -522,6 +536,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
                 resp = self._via_wayback(full, proxies)
                 if resp is not None:
                     LOG.warning("the live request failed, so an archived page answers "
-                                "for %s", redact_url_secrets(full, self._hidden_names))
+                                "for %s", redact_url_secrets(full, self._hidden_names,
+                                                           patterns=self.masked_patterns))
                     return resp
             raise
