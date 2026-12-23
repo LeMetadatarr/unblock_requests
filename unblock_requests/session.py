@@ -782,14 +782,16 @@ class CloudflareSession(requests.Session):
     def _via_proxies(self, method: str, url: str, **kwargs) -> Response | None:
         """Retry a rate-limited request through rotating proxies (anon_requests).
 
-        Each attempt rotates the source IP. Returns the first non-429 response,
-        or ``None`` if anon_requests is unavailable / no proxy succeeds (caller
-        then keeps the original 429). Uses plain ``requests`` sessions behind the
-        proxies (no recursion back into CloudflareSession).
+        Returns the first non-429 response, or ``None`` if there is none (the
+        caller then keeps the original 429). A warning names why the retry could
+        not start. Uses plain ``requests`` sessions behind the proxies (no
+        recursion back into CloudflareSession).
         """
         try:
             from anon_requests import ProxyType, RotatingProxySession
-        except ImportError:
+        except ImportError as error:
+            LOG.warning("429 not retried through proxies: anon_requests cannot be "
+                        "imported (%s)", error)
             return None
         import requests as _rq
         try:
@@ -799,7 +801,14 @@ class CloudflareSession(requests.Session):
         try:
             rps = RotatingProxySession(proxy_type=ProxyType.SOCKS5, validate=True,
                                        session_factory=_rq.Session)
-        except Exception:
+        except TypeError:  # before 1.0 it has no session_factory
+            LOG.warning("429 not retried through proxies: the installed anon_requests "
+                        "is too old, install anon_requests>=2.0.0a1")
+            return None
+        except Exception as error:
+            # the type only: the text of a proxy error can quote its password
+            LOG.warning("429 not retried through proxies: no proxy found (%s)",
+                        type(error).__name__)
             return None
         try:
             rps.headers.update(self.headers)
