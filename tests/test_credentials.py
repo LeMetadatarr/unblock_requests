@@ -525,3 +525,25 @@ def test_real_curl_cffi_against_a_local_server(free_proxy, header, retried):
         server.shutdown()
     assert len(free_proxy) == (2 if retried else 0)
     assert not any(KEY in str(r.headers) for r in free_proxy)
+
+
+def test_a_masked_name_does_not_stop_the_archive(monkeypatch):
+    asked = []
+
+    def send(self, request, **kwargs):
+        asked.append(request.url)
+        raise requests.ConnectionError(f"down: {request.url}", request=request)
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    with pytest.raises(requests.ConnectionError) as error:
+        session(masked_names=["Client_ID"]).get(URL, params={"client_id": KEY})
+    assert archive(asked)
+    assert "client_id=***" in str(error.value) and KEY not in str(error.value)
+
+
+def test_a_masked_name_is_masked_in_the_log(sent, monkeypatch, caplog):
+    page = requests.Response()
+    page.status_code, page._content = 200, b"old"
+    monkeypatch.setattr(CloudflareSession, "_via_wayback", lambda self, url, proxies=None: page)
+    assert session(masked_names=["client_id"]).get(URL, params={"client_id": KEY}).text == "old"
+    assert "client_id=***" in caplog.text and KEY not in caplog.text
