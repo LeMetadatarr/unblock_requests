@@ -183,6 +183,8 @@ def _solver_blocked(text: str) -> bool:
             return False
         except ValueError:
             pass
+        except RecursionError:  # JSON that is nested too deeply to parse
+            return False
     return is_challenge(text) or is_blocked(text)
 
 

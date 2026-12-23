@@ -178,7 +178,10 @@ or when its text holds one.
    `<PREFIX>_BROWSERLESS_URL`).
 5. Otherwise `curl_cffi`.
 
-An invalid `mode` raises `ValueError`.
+An invalid `mode` raises `ValueError`. An invalid `<PREFIX>_TRANSPORT` value does not: the
+request goes out with plain `requests`, and a warning names the variable, the value and the
+valid modes. With `ip_family`, an invalid value raises `ValueError`, as a valid mode that is
+not direct does.
 
 ### Environment variables
 

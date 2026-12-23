@@ -20,7 +20,13 @@ import requests, unblock_requests
 requests.Session = unblock_requests.CloudflareSession   # nuclear option
 ```
 
-Prefer passing the session explicitly. The patch above is global.
+Prefer passing the session explicitly. The patch above is global. For its own archive requests
+and 429 retries the library still asks `requests.Session`, so a class that you put there, such as
+a proxy or a mock, applies to them. When that gives a `CloudflareSession` with no `request()` or
+`get()` of its own, the library uses the original `requests.Session`. A subclass that overrides
+one of them and calls the base class does not work there in `wayback` mode. `anon_requests`
+asks `requests.Session` itself to check its proxies, so with `PROXY_ON_429` those checks use the
+patched class.
 
 ## Per-request and session-wide config
 
@@ -132,6 +138,10 @@ shortcuts, such as `get()` and `post()`. It also applies to redirects.
 - In `curl_cffi` mode the value caps the whole transfer, redirects included.
   In `requests` mode it limits the connect step and each read, not the whole
   transfer.
+
+The `timeout=` of a request is for the direct request. A solve has its own limit:
+`flaresolverr_timeout_ms` or `<PREFIX>_FLARESOLVERR_TIMEOUT` for FlareSolverr,
+`browserless_timeout_ms` or `<PREFIX>_BROWSERLESS_TIMEOUT` for Browserless, both in milliseconds.
 
 The Wayback and solver fetches use their own timeouts, not the session
 default:
