@@ -1,10 +1,12 @@
 """What the session and the fetch ways share."""
+import logging
 from typing import Any
 
 from requests.models import PreparedRequest, Response
 from requests.structures import CaseInsensitiveDict
 from requests.utils import get_encoding_from_headers
 
+LOG = logging.getLogger("unblock_requests")
 
 _DEFAULT_HEADERS = {
     "User-Agent": (

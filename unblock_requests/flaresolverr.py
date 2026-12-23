@@ -38,7 +38,8 @@ def fetch(url: str, *, endpoint: str, timeout_ms: int, proxy: str | None,
     endpoint = endpoint.rstrip("/")
     payload = {"cmd": "request.get", "url": url, "maxTimeout": timeout_ms}
     if proxy:
-        # FlareSolverr drives the headless browser through this proxy
+        # FlareSolverr drives the headless browser through this proxy — so a
+        # rotated proxy (e.g. from anon_requests) reaches the solved request.
         payload["proxy"] = _solver_proxy(proxy)
 
     def solve(**extra: Any) -> tuple[str, int, list[dict]]:

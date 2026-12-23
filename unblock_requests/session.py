@@ -1,20 +1,24 @@
 """The ``CloudflareSession`` drop-in, which chooses how to fetch each request."""
 import io
 import os
+from http.cookiejar import CookieJar
 from typing import Any, Iterable
 
 import requests
 from requests.models import PreparedRequest, Response
 from requests.utils import select_proxy
 
-from unblock_requests import browserless, flaresolverr
-from unblock_requests.base import _DEFAULT_HEADERS, _full_url, _make_response
-from unblock_requests.credentials import _has_secret, _scrub
+from unblock_requests import browserless, flaresolverr, rotation
+from unblock_requests.base import LOG, _DEFAULT_HEADERS, _full_url, _make_response
+from unblock_requests.credentials import (_COOKIE_NAME, _COOKIE_VALUE, _PUBLIC_COOKIES,
+                                          _body_has_secret, _has_secret, _scrub)
 from unblock_requests.curl import _CurlFetch
 from unblock_requests.detection import _block_page, _html, is_blocked, is_challenge
 from unblock_requests.ip_family import _SOURCE_ADDRESSES, _FamilyAdapter
 from unblock_requests.wayback import wayback_html
 
+# wayback_html reads the endpoint here, where callers patch it
+_WAYBACK_AVAILABLE_API = "http://archive.org/wayback/available"
 _VALID_MODES = {"requests", "curl_cffi", "wayback", "flaresolverr", "browserless"}
 
 _DIRECT_MODES = {"requests", "curl_cffi"}
@@ -52,7 +56,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
                                  family: curl's IP resolve option in curl_cffi
                                  mode, a source-address adapter in requests
                                  mode. A pinned session never leaves the family,
-                                 so the Wayback and FlareSolverr
+                                 so the Wayback, FlareSolverr and proxy
                                  fallbacks are off and the ``wayback``,
                                  ``flaresolverr`` and ``browserless`` modes are
                                  refused. The connection is bound to the family's
@@ -73,13 +77,15 @@ class CloudflareSession(_CurlFetch, requests.Session):
                                  fetches do not use it.
         secret_names:            more query parameter and header names that mark
                                  a request as carrying a credential. Such a
-                                 request is never sent to the Wayback Machine.
-                                 Names are matched by word: ``key``, ``token``,
-                                 ``auth`` and the like.
+                                 request is never sent to the Wayback Machine or
+                                 through rotating proxies. Names are matched by
+                                 word: ``key``, ``token``, ``auth`` and the like.
         private:                 treat every request as carrying a credential,
                                  for a key in the path that no name shows. Also
                                  an argument of one request:
                                  ``get(url, private=True)``.
+        proxy_secrets:           let a request with a credential go through the
+                                 rotating free proxies of ``PROXY_ON_429``.
     """
 
     def __init__(self, *, mode: str | None = None,
@@ -95,7 +101,8 @@ class CloudflareSession(_CurlFetch, requests.Session):
                  ip_family: str | None = None,
                  timeout: float | None = None,
                  secret_names: Iterable[str] = (),
-                 private: bool = False) -> None:
+                 private: bool = False,
+                 proxy_secrets: bool = False) -> None:
         super().__init__()
         if mode is not None and mode.lower() not in _VALID_MODES:
             raise ValueError(f"mode must be one of {sorted(_VALID_MODES)} or None, got {mode!r}")
@@ -119,6 +126,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
         self.impersonate = impersonate
         self.secret_names = frozenset(n.lower() for n in secret_names)
         self.private = private
+        self.proxy_secrets = proxy_secrets
         self.env_prefix = env_prefix
         self.timeout = timeout
         self.headers.update(_DEFAULT_HEADERS)
@@ -200,6 +208,65 @@ class CloudflareSession(_CurlFetch, requests.Session):
         headers = {**self.headers, **(kwargs.get("headers") or {})}
         return bool(kwargs.get("auth") or self.auth
                     or _has_secret(_full_url(url, self.params), headers, self.secret_names))
+
+    def _private_cookie(self, kwargs: dict) -> str | None:
+        """The name of a cookie that goes through a free proxy with this request
+        and is not a consent or age answer, or ``None``. A proxied request
+        takes the ``Cookie`` header and ``cookies=``, never the session jar."""
+        pairs: list[tuple[Any, ...]] = []
+        for headers in (self.headers, kwargs.get("headers") or {}):
+            for key, value in headers.items():
+                if key.lower() not in ("cookie", b"cookie") or value is None:
+                    continue
+                if isinstance(value, bytes):
+                    value = value.decode("latin-1")
+                parts = str(value).removesuffix(";").split(";")
+                for n, part in enumerate(parts):
+                    pairs.append(tuple((part[1:] if n and part[:1] == " " else part)
+                                       .partition("=")))
+        given = kwargs.get("cookies") or {}
+        items = ([(c.name, c.value) for c in given] if isinstance(given, CookieJar)
+                 else dict(given).items())
+        pairs += [(name, "=", value) for name, value in items]
+        for name, equals, value in pairs:
+            if isinstance(name, bytes):
+                name = name.decode("latin-1")
+            if isinstance(value, bytes):
+                value = value.decode("latin-1")
+            # what is no name may be a value, so it is not shown
+            if not equals or not _COOKIE_NAME.fullmatch(str(name)):
+                return "(not a name=value pair)"
+            if (name.lower() not in _PUBLIC_COOKIES or name.lower() in self.secret_names
+                    or not _COOKIE_VALUE.fullmatch(str(value))):
+                return name
+        return None
+
+    def _may_use_free_proxies(self, secret: bool, kwargs: dict) -> bool:
+        if self.proxy_secrets:
+            return True
+        if secret or _body_has_secret(kwargs.get("data"), kwargs.get("json"),
+                                      kwargs.get("files"), self.secret_names):
+            return False
+        cookie = self._private_cookie(kwargs)
+        if cookie is not None:
+            LOG.warning("not retried through the free proxies: cookie %r is not a "
+                        "consent or age cookie (proxy_secrets=True allows it)", cookie)
+        return cookie is None
+
+    def _proxy_on_429(self) -> bool:
+        """Opt-in (env ``<PREFIX>_PROXY_ON_429``): on a rate-limit, retry through
+        rotating proxies via anon_requests."""
+        if self.ip_family:
+            return False
+        return _truthy(self._env("PROXY_ON_429"))
+
+    def _via_proxies(self, method: str, url: str, **kwargs) -> Response | None:
+        """Retry a rate-limited request through rotating proxies; ``None`` keeps the 429."""
+        try:
+            tries = int(self._env("PROXY_RETRIES") or "5")
+        except ValueError:
+            tries = 5
+        return rotation.fetch(method, url, headers=self.headers, tries=tries, send=kwargs)
 
     # -- the fetch ways; curl_cffi is in _CurlFetch -----------------------
 
@@ -335,6 +402,14 @@ class CloudflareSession(_CurlFetch, requests.Session):
                 if blocked:
                     resp.close()
                     raise RuntimeError("bot challenge served")
+            # rate-limited → optionally retry through rotating proxies (opt-in)
+            # a proxy of the caller is never swapped for a rotated one
+            if resp.status_code == 429 and self._proxy_on_429() \
+                    and not self._proxy_for_either_scheme(full, proxies) \
+                    and self._may_use_free_proxies(secret, kwargs):
+                proxied = self._via_proxies(method, url, **kwargs)
+                if proxied is not None:
+                    return proxied
             return resp
         except Exception:
             if is_get and not secret and self._do_wayback_fallback():

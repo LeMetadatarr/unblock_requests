@@ -9,7 +9,6 @@ from unblock_requests.base import _DEFAULT_HEADERS
 from unblock_requests.credentials import _has_secret
 
 
-_WAYBACK_AVAILABLE_API = "http://archive.org/wayback/available"
 # the only request headers that the archive gets
 _ARCHIVE_HEADERS = frozenset({"user-agent", "accept", "accept-encoding", "accept-language"})
 
@@ -38,6 +37,9 @@ def wayback_html(url: str, *, timeout: float = 30.0,
     ``requests.get`` work-alike) when the caller routes the fetches itself.
     A *url* or *headers* with a credential give ``None``: nothing is sent.
     Of *headers*, only the user agent and the ``Accept`` ones are sent."""
+    # callers patch the endpoint on the session module, which imports this one
+    from unblock_requests.session import _WAYBACK_AVAILABLE_API
+
     if _has_secret(url, headers or {}):
         return None
     headers = {k: v for k, v in (headers or {}).items()
