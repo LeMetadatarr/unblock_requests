@@ -278,7 +278,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
         return flaresolverr.fetch(
             url, endpoint=self._fs_url() or "http://localhost:8191",
             timeout_ms=self._fs_timeout(), proxy=proxy,
-            jar=self.cookies)
+            jar=self.cookies if self._curl is None else self._curl.cookies)
 
     def _via_browserless(self, url: str) -> Response:
         # "networkidle2" never settles on ad/CF-heavy pages and 408s; default to

@@ -10,6 +10,7 @@ import struct
 import threading
 
 import pytest
+import requests
 from anon_requests import ProxySession
 from anon_requests.proxy_sources import ProxyGetter
 
@@ -87,3 +88,13 @@ def test_a_proxy_for_one_scheme_of_the_caller_works_as_in_requests(net):
     with pytest.raises(OSError):  # the target speaks no TLS
         session.get("http://site.invalid/", proxies={"http": proxy}, timeout=5)
     assert direct and proxied == [80]
+
+
+def test_a_guarded_session_without_a_proxy_sends_nothing(net):
+    """The mark of ``anon_requests`` alone stops the hop, also with no proxy set."""
+    proxy, port, direct, proxied = net
+    session = CloudflareSession(mode="curl_cffi")
+    session._anon_guarded = True
+    with pytest.raises(requests.exceptions.ProxyError):
+        session.get(f"http://127.0.0.1:{port}/", timeout=5)
+    assert direct == proxied == []
