@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 import requests
 
-import unblock_requests.session as us
+import unblock_requests.wayback as us
 from unblock_requests import CloudflareSession
 
 MODES = ["requests", "curl_cffi"]

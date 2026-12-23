@@ -18,12 +18,9 @@ from unblock_requests import (
     is_challenge,
     wayback_raw_url,
 )
-from unblock_requests.session import (
-    _flaresolverr_extract,
-    _full_url,
-    _make_response,
-    _url_variants,
-)
+from unblock_requests.base import _full_url, _make_response
+from unblock_requests.flaresolverr import _flaresolverr_extract
+from unblock_requests.wayback import _url_variants
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
