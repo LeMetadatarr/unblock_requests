@@ -12,6 +12,7 @@ import pytest
 import requests
 
 from unblock_requests import CloudflareSession
+from unblock_requests.curl_errors import as_requests
 
 curl = pytest.importorskip("curl_cffi.requests.exceptions")
 
@@ -161,3 +162,114 @@ def test_a_proxy_password_stays_out_of_the_error(closed):
     error = caught.value
     seen = f"{error} {error.__cause__} {error.__cause__.__context__}"
     assert "hunter2" not in seen
+
+
+# clients build errors from the class that they catch, as they do with each family
+CLASSES = {name: (original, expected) for name, (_, _, original, expected) in CASES.items()}
+
+
+@pytest.fixture(params=[*CASES, "streamed-cut"])
+def caught(request, base, closed):
+    """The error of each row of the tables."""
+    if request.param == "streamed-cut":
+        with pytest.raises(E.RequestException) as error:
+            response = CloudflareSession(mode="curl_cffi").get(f"{base}/cut", stream=True,
+                                                               timeout=5)
+            list(response.iter_content(100))
+        return error.value
+    url, kwargs, _, _ = CASES[request.param]
+    where = {"base": base, "host": base.split("//")[1], "closed": closed}
+    if "proxies" in kwargs:
+        kwargs = {"proxies": {k: v.format(**where) for k, v in kwargs["proxies"].items()}}
+    with pytest.raises(E.RequestException) as error:
+        CloudflareSession(mode="curl_cffi").get(url.format(**where), **{"timeout": 5, **kwargs})
+    return error.value
+
+
+class Wrapper:
+    """A client's subclass of the class that it catches."""
+
+    def __init__(self, family):
+        class Own(family):
+            def __init__(self, sent):
+                super().__init__("x", request=sent)
+
+        Own.__qualname__ = f"Own{family.__name__}"
+        globals()[Own.__qualname__] = Own  # so that pickle finds it
+        self.cls = Own
+
+
+def _same_after_copies(error):
+    for twin in (copy.copy(error), pickle.loads(pickle.dumps(error))):
+        assert type(twin) is type(error)
+        assert (str(twin), twin.code) == (str(error), error.code)
+        assert (twin.request is None) == (error.request is None)
+
+
+def test_the_class_of_a_caught_error_can_be_built(caught):
+    cls = type(caught)
+    sent = requests.Request("GET", "http://a.test/").prepare()
+    reply = requests.Response()
+    reply.status_code = 500
+    bare, short, full = cls(), cls("x"), cls("x", request=sent, response=reply)
+    assert (str(bare), str(short), str(full)) == ("", "x", "x")
+    assert (short.request, short.response) == (None, None)
+    assert (full.request, full.response) == (sent, reply)
+    wrapped = Wrapper(cls).cls(sent)
+    assert (str(wrapped), wrapped.request, isinstance(wrapped, cls)) == ("x", sent, True)
+    for error in (bare, short, full, wrapped):
+        _same_after_copies(error)
+
+
+def test_the_request_of_an_error_holds_no_credential(closed):
+    session = CloudflareSession(mode="curl_cffi", secret_names=("x-shop",))
+    with pytest.raises(E.ConnectionError) as error:
+        session.get(f"http://{closed}/", timeout=5, headers={
+            "Authorization": "t", "Cookie": "c=1", "Proxy-Authorization": "p",
+            "X-Shop": "s", "X-Api-Key": "k", "X-Own": "1"})
+    names = {name.lower() for name in error.value.request.headers}
+    assert "x-own" in names
+    assert not names & {"authorization", "cookie", "proxy-authorization", "x-shop", "x-api-key"}
+
+
+def test_the_request_of_an_error_holds_only_what_was_sent(closed):
+    """The redirect to another host drops Authorization; the error must not show it."""
+
+    class Away(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", f"http://localhost:{closed.split(':')[1]}/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Away)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    session = CloudflareSession(mode="curl_cffi")
+    session.headers["Authorization"] = "t"
+    session.headers["X-Own"] = "1"
+    session.secret_names = frozenset()
+    with pytest.raises(E.ConnectionError) as error:
+        session.get(f"http://127.0.0.1:{server.server_address[1]}/", timeout=5)
+    server.shutdown()
+    server.server_close()
+    assert "Authorization" not in error.value.request.headers
+    assert error.value.request.headers["X-Own"] == "1"
+
+
+@pytest.mark.parametrize("url", ["http://a b/", "http://h:99999/"])
+def test_a_url_that_cannot_be_used(url):
+    with pytest.raises(E.InvalidURL):
+        CloudflareSession(mode="curl_cffi").get(url, timeout=5)
+
+
+def test_libcurl_rejects_a_url():
+    error = curl.RequestException("Failed to perform, curl: (27) URL rejected: bad port", 27)
+    assert isinstance(as_requests(error, message=str(error)), E.InvalidURL)
+
+
+def test_a_line_break_in_a_header(base):
+    with pytest.raises(E.InvalidHeader):
+        CloudflareSession(mode="curl_cffi").get(base, headers={"X-Own": "a\r\nb"}, timeout=5)
