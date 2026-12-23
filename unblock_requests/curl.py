@@ -224,14 +224,21 @@ class _CurlFetch:
         for name in ("Content-Length", "Transfer-Encoding"):  # libcurl counts the body
             prepared.headers.pop(name, None)
         headers = dict(prepared.headers)
-        # no value: a header that the program removed, and the content type that
-        # curl_cffi or libcurl would make up for a body
+        # no value: a header that the program removed is not sent by curl_cffi either
         for name, value in (kwargs.get("headers") or {}).items():
             if value is None:
                 headers[name] = None
-        if "Content-Type" not in prepared.headers \
-                and (data is not None or prepared.method in ("POST", "PUT", "PATCH")):
-            headers["Content-Type"] = None
+        # the content type of a body is the one that curl_cffi gives to what the
+        # caller passed; a header, so that it also stays after a redirect
+        given = kwargs.get("data")
+        if data is None and given is not None and not kwargs.get("files") \
+                and kwargs.get("json") is None:
+            data = given  # "" or {}: curl_cffi gives these a content type too
+        if "content-type" not in CaseInsensitiveDict(headers):
+            if isinstance(given, (str, bytes)) and given:
+                headers["Content-Type"] = "application/octet-stream"
+            elif isinstance(given, io.BytesIO):
+                headers["Content-Type"] = "application/x-www-form-urlencoded"
         send = {k: v for k, v in kwargs.items()
                 if k in ("cookies", "timeout", "allow_redirects")}
         send["headers"] = headers
@@ -350,12 +357,19 @@ class _CurlFetch:
             # the headers that requests does not carry over a redirect
             drop = ["Cookie", "Proxy-Authorization"]
             if cr.status_code not in (307, 308):
-                if (cr.status_code == 301 and method.upper() == "POST") \
-                        or (cr.status_code != 301 and method.upper() != "HEAD"):
+                # libcurl turns only a POST into a GET; requests also PUT and others
+                turns = method.upper() == "POST" or (
+                    not as_libcurl and cr.status_code != 301 and method.upper() != "HEAD")
+                if turns:
                     method = "GET"
                 send.pop("data", None)
                 send.pop("json", None)
-                drop += ["Content-Length", "Content-Type", "Transfer-Encoding"]
+                drop += ["Content-Length", "Transfer-Encoding"]
+                # libcurl keeps the content type, but not the one of a form on a GET
+                form = CaseInsensitiveDict(send.get("headers") or {}).get("Content-Type") \
+                    == "application/x-www-form-urlencoded"
+                if not as_libcurl or (turns and form):
+                    drop.append("Content-Type")
             if self.should_strip_auth(url, target):
                 drop.append("Authorization")
             if "stream" in send:

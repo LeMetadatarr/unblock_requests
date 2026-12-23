@@ -39,7 +39,10 @@ redirects in the library, so the header does not go to another host.
 As `curl_cffi` does, the mode also takes an address without a scheme, a number or leading
 spaces in a header value, and NaN in `json=`. Without a proxy, the `Authorization` and `Cookie`
 headers come back when a redirect returns to the first host. As in `requests`, a `None` value
-in `data` or `params` is left out, JSON has spaces and a body gets no made-up `Content-Type`.
+in `data` or `params` is left out and JSON has spaces. A body keeps the `Content-Type` that
+`curl_cffi` gives it: text or bytes go out as `application/octet-stream`, so a form that you
+give as text needs its own `Content-Type`, or use `data={...}`. Without a proxy, a redirect
+keeps the method, except that `POST` becomes `GET`.
 An unknown option gives a warning.
 
 A request goes through plain `requests`, with one warning and without the browser

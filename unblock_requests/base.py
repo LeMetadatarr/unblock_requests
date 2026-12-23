@@ -1,5 +1,6 @@
 """What the session and the fetch ways share."""
 import logging
+import re
 from contextlib import contextmanager
 from http.cookiejar import CookieJar
 from typing import Any, Iterator
@@ -64,7 +65,7 @@ class SessionJar(RequestsCookieJar):
 
 def _with_scheme(url: str) -> str:
     """*url* with ``http://`` when it has no scheme, as libcurl reads it."""
-    return url if "://" in url else f"http://{url}"
+    return url if re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*://", url) else f"http://{url}"
 
 
 def _full_url(url: str, params: Any) -> str:
