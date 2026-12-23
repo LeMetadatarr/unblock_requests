@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.2a2](https://github.com/LeMetadatarr/unblock_requests/tree/1.3.2a2) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.3.2a1...1.3.2a2)
+
+**Merged pull requests:**
+
+- docs: add an index, short README and checked examples [\#85](https://github.com/LeMetadatarr/unblock_requests/pull/85) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.3.2a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.3.2a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.3.1a1...1.3.2a1)
