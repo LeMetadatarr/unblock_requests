@@ -1,4 +1,11 @@
 # unblock_requests
+<!-- agent-hint
+covers: install, first request
+source: pyproject.toml, unblock_requests/session.py
+generated: no
+verify: python ../.github/scripts/check_examples.py
+see: docs/index.md
+-->
 
 A subclass of `requests.Session` for sites that block scripts. It can send a request with the TLS fingerprint of Chrome, solve a JavaScript challenge through [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr), render a page through [Browserless](https://www.browserless.io/), or read a copy from the Wayback Machine. The solver, the renderer and the archive are off until you set them.
 
@@ -10,7 +17,8 @@ source .venv/bin/activate
 uv pip install --prerelease=allow "unblock_requests[stealth]"
 ```
 
-Keep `--prerelease=allow`. Without it you get release 0.1.0, which has few of the features that these pages describe.
+Keep `--prerelease=allow`. Without it you get the last stable release, which can lack features that these pages describe.
+To install the package without extras, use `uv pip install --prerelease=allow unblock_requests`.
 
 ## Use
 

@@ -7,6 +7,8 @@ verify: python ../.github/scripts/check_examples.py
 see: api.md
 -->
 
+This page has recipes, the rules of block detection, the limits of the modes and the timeouts.
+
 ## Drop-in into code you do not own
 
 Anything typed for `requests.Session` accepts a `CloudflareSession` unchanged.
@@ -29,11 +31,15 @@ requests.Session = unblock_requests.CloudflareSession   # nuclear option
 
 Prefer to pass the session. The patch is global:
 
-- With `PROXY_ON_429`, `anon_requests` checks its proxies through the patched class.
+- For its archive requests and its retries on a 429, the library makes a session with
+  `requests.Session`, so a class that you put there, such as a proxy or a mock, applies to them.
+- When that class is `CloudflareSession`, or a subclass with no `request()` or `get()` of its own,
+  the library uses the original `requests.Session`. So a subclass that overrides only `send()` does
+  not see these requests.
 - A patched subclass that overrides `request()` or `get()` and calls the base class does not work
-  in `wayback` mode (issue [#83](https://github.com/LeMetadatarr/unblock_requests/issues/83)).
-- A subclass that overrides only `send()` does not see the archive requests. Override `request()`
-  or `get()`.
+  when `UNBLOCK_REQUESTS_TRANSPORT` is `wayback`: a request does not return (issue
+  [#83](https://github.com/LeMetadatarr/unblock_requests/issues/83)).
+- With `PROXY_ON_429`, `anon_requests` checks its proxies through the patched class.
 
 ## Per-request and session-wide config
 
@@ -156,7 +162,8 @@ default:
 
 - `flaresolverr` and `browserless`: the budget is `flaresolverr_timeout_ms` or
   `browserless_timeout_ms` (default 60000). The HTTP POST to the service waits
-  for the budget plus 30 seconds. A non-GET request goes to the site directly
+  for the budget plus 30 seconds. A Fastly challenge page takes two solves in `flaresolverr`, so it
+  can take up to twice the budget. A non-GET request goes to the site directly
   and uses the session default.
 - `wayback`: archive.org calls use a 30-second timeout, or `wayback_timeout`. A
   lookup makes up to four calls, three forms of the address and the snapshot,

@@ -86,7 +86,7 @@ r = s.get(url)        # r.text is the fully rendered page
 Notes:
 
 - This mode supports GET only. The request hits FlareSolverr's `request.get`.
-  Non-GET methods use the normal live path.
+  Other methods go to the site with plain `requests`, without the browser fingerprint.
 - A solved page that is still a challenge or block page raises
   `RuntimeError("bot challenge served")`, after the fallbacks that are on. See
   [advanced.md](advanced.md).
@@ -105,7 +105,9 @@ r = s.get(url)        # r.text is the fully rendered page
 ```
 
 Selected automatically when `browserless_url` is set, or explicitly with
-`mode="browserless"`. A GET with a proxy raises `ProxyError` (see [proxies.md](proxies.md)).
+`mode="browserless"`. A solver URL wins over `browserless_url`, except with the fallback flag.
+A GET with a proxy raises `ProxyError` (see [proxies.md](proxies.md)). Other methods go to the
+site with plain `requests`, without the browser fingerprint.
 
 ## `wayback`: the Internet Archive (no infrastructure)
 

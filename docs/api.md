@@ -38,15 +38,15 @@ CloudflareSession(
 
 A subclass of `requests.Session`. All standard Session machinery is
 inherited: `.headers`, `.params`, `.cookies`, `.mount`,
-`.get/.post/.head/.put/.patch/.delete`, and context-manager use. Only
-`request()` is overridden.
+`.get/.post/.head/.put/.patch/.delete`, and context-manager use. `request()`
+chooses the mode; `send()` and `close()` are extended.
 
 | Kwarg | Default | Meaning |
 |---|---|---|
 | `mode` | `None` | `"requests"` / `"curl_cffi"` / `"wayback"` / `"flaresolverr"` / `"browserless"`. `None` resolves from env, then auto. |
-| `flaresolverr_url` | `None` | FlareSolverr base URL. Setting it selects `flaresolverr` mode, except with the fallback flag. |
+| `flaresolverr_url` | `None` | FlareSolverr base URL. Setting it selects `flaresolverr` mode, except with the fallback flag. With no URL here or in the environment, the mode uses `http://localhost:8191`. |
 | `flaresolverr_timeout_ms` | `None` (60000) | Per-request solve budget, passed as FlareSolverr's `maxTimeout`. |
-| `browserless_url` | `None` | Browserless base URL. Setting it selects `browserless` mode, when no solver URL selects `flaresolverr`. |
+| `browserless_url` | `None` | Browserless base URL. Setting it selects `browserless` mode, when no solver URL selects `flaresolverr`. With no URL here or in the environment, the mode uses `http://localhost:3600`. |
 | `browserless_timeout_ms` | `None` (60000) | Per-request render timeout. |
 | `wayback_fallback` | `None` | On a blocked live GET, fall back to the Wayback Machine. `None` reads the env flag. |
 | `wayback_timeout` | `None` (30) | Timeout in seconds of each request to the Wayback Machine. The `timeout` of a request does not change it. See [Timeouts](advanced.md#timeouts). |

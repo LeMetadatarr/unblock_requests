@@ -22,8 +22,8 @@ uses its modes.
 
 ## The pattern
 
-The first line that makes a rotating session loads public proxy lists, and each request goes
-through one of these proxies.
+Each new rotating session loads public proxy lists, and each of its requests goes through one
+of these proxies.
 
 ```py
 from anon_requests import RotatingProxySession        # rotation wrapper
@@ -98,7 +98,9 @@ When a request comes back `429`, the session retries it through an
 response.
 If no attempt succeeds, the session returns the original `429` unchanged. Other
 replies do not use the proxy pool. A request that already has a proxy
-is not retried this way (see [proxies.md](proxies.md)). The session reads
+is not retried this way (see [proxies.md](proxies.md)). A
+[request with a credential](api.md#requests-with-a-credential) or with a private cookie is not
+retried through these proxies, unless `proxy_secrets=True`. The session reads
 `<PREFIX>_PROXY_ON_429` and `<PREFIX>_PROXY_RETRIES` from its own
 `env_prefix`, so each client library can set its own.
 

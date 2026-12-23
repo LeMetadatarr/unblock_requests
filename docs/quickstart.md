@@ -18,7 +18,8 @@ source .venv/bin/activate
 uv pip install --prerelease=allow "unblock_requests[stealth]"
 ```
 
-Keep `--prerelease=allow`. Without it you get release 0.1.0, which has few of the features that these pages describe.
+Keep `--prerelease=allow`. Without it you get the last stable release, which can lack features that these pages describe.
+To install the package without extras, use `uv pip install --prerelease=allow unblock_requests`.
 
 The `stealth` extra adds `curl_cffi`, which sends the TLS fingerprint of Chrome. Without it, the session sends the request with plain `requests`.
 
@@ -100,7 +101,9 @@ reply = session.get("https://example.com")
 
 ## 5. Configure by environment instead of code
 
-Every kwarg has an env fallback under a prefix (default `UNBLOCK_REQUESTS`):
+The mode, the solver and browser settings and the two fallbacks can also come from the
+environment, under a prefix (default `UNBLOCK_REQUESTS`). [API](api.md#environment-variables)
+lists the variables:
 
 ```bash
 export UNBLOCK_REQUESTS_FLARESOLVERR_URL=http://localhost:8191
