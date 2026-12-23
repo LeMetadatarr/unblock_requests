@@ -83,33 +83,18 @@ session = RotatingProxySession(
 session.get(url)   # rotates IP + solves Cloudflare
 ```
 
-### Auto-rotate proxies on rate-limit (HTTP 429)
+## Rate limits (HTTP 429)
 
-`CloudflareSession` can fall back to rotating proxies **only when a request is
-rate-limited** (HTTP 429). Normal traffic stays direct and fast. This
-behavior is **opt-in** through an environment variable (off by default, and
-needs the `[anon]` extra):
-
-```bash
-pip install unblock_requests[anon]            # pulls anon_requests
-
-export UNBLOCK_REQUESTS_PROXY_ON_429=1        # enable the fallback
-export UNBLOCK_REQUESTS_PROXY_RETRIES=5       # rotated IPs to try (default 5)
-# per-client override: use the session's env_prefix, e.g. PYDISCOGS_PROXY_ON_429=1
-```
-
-On a 429 the session retries through `anon_requests` rotating proxies, using a
-fresh source IP per attempt, and returns the first non-429 response. If
-`anon_requests` is absent or no proxy succeeds, it returns the original 429
-unchanged. This is the standard way every `clients/` scraper handles rate
-limits, with no per-repo code, since they all transit `CloudflareSession`.
+The session does not wait and does not change the proxy after a 429. It gives you the 429
+response. A 429 that is also a challenge or block page is a block for a GET (see
+[docs/advanced.md](docs/advanced.md#challenge-detection-and-the-fallback-contract)). To change
+the source IP, pass the session to `anon_requests` or set your own proxies.
 
 ## Install
 
 ```bash
 pip install unblock_requests
 pip install unblock_requests[stealth]   # adds curl_cffi (recommended)
-pip install unblock_requests[anon]      # adds anon_requests (proxy-on-429)
 ```
 
 ## Proxies

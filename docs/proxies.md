@@ -80,11 +80,10 @@ password in separate fields, and sends `socks5h` as `socks5`.
 The call from your program to the solver is an ordinary `requests.post`. If the environment has
 a proxy and the solver is on your own network, add the solver host to `NO_PROXY`.
 
-## Rotation on a rate limit
+## Rate limits
 
-`<PREFIX>_PROXY_ON_429` asks for a retry through rotating public proxies (see
-[composition.md](composition.md)). It applies only to a request that has no proxy for either scheme.
-A proxy that you set is not replaced.
+The session does not change the proxy after an HTTP 429 (see
+[composition.md](composition.md#rate-limits-http-429)).
 
 ## `wayback_html`
 

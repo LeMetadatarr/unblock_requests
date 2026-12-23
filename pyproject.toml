@@ -9,12 +9,11 @@ description = "A requests.Session subclass that bypasses Cloudflare via curl_cff
 readme = "README.md"
 license = { text = "Apache-2.0" }
 authors = [{ name = "JarbasAi", email = "jarbasai@mailfence.com" }]
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 dependencies = ["requests>=2.28"]
 
 [project.optional-dependencies]
 stealth = ["curl-cffi"]
-anon = ["anon_requests"]
 test = ["pytest", "curl-cffi"]
 
 [project.urls]

@@ -159,12 +159,10 @@ def test_ip_family_overrides_curl_options_resolve(dual, monkeypatch):
     assert s.get(f"http://tutubo.test:{dual}/", timeout=5).json() == {"family": "ipv6"}
 
 
-def test_pinned_session_ignores_proxy_on_429_and_solver_fallbacks(monkeypatch):
-    monkeypatch.setenv("UNBLOCK_REQUESTS_PROXY_ON_429", "1")
+def test_pinned_session_ignores_solver_fallbacks(monkeypatch):
     monkeypatch.setenv("UNBLOCK_REQUESTS_FLARESOLVERR_URL", "http://solver.invalid")
     monkeypatch.setenv("UNBLOCK_REQUESTS_FLARESOLVERR_FALLBACK", "1")
     s = CloudflareSession(ip_family="ipv4")
-    assert not s._proxy_on_429()
     assert not s._do_flaresolverr_fallback()
     assert s._resolved_mode() == "curl_cffi"
 
