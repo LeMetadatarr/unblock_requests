@@ -1,7 +1,10 @@
 """What the session and the fetch ways share."""
 import logging
-from typing import Any
+from contextlib import contextmanager
+from http.cookiejar import CookieJar
+from typing import Any, Iterator
 
+from requests.cookies import CookieConflictError, RequestsCookieJar
 from requests.models import PreparedRequest, Response
 from requests.structures import CaseInsensitiveDict
 from requests.utils import get_encoding_from_headers
@@ -16,6 +19,47 @@ _DEFAULT_HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 }
+
+
+@contextmanager
+def marking_replies(jar: CookieJar) -> Iterator[None]:
+    """Mark the cookies that the block puts into *jar* as cookies of a reply."""
+    with jar._cookies_lock:
+        before = {(c.domain, c.path, c.name): c for c in jar}
+        yield
+        for cookie in jar:
+            old = before.get((cookie.domain, cookie.path, cookie.name))
+            # curl_cffi before 0.16 writes back also the cookies that it only sent
+            echo = old and old.value == cookie.value and not getattr(old, "from_reply", False)
+            if cookie is not old and not echo:
+                cookie.from_reply = True
+
+
+class SessionJar(RequestsCookieJar):
+    """``session.cookies``. Where a name is in the jar more than once, one
+    cookie of that name that no reply set is the program's, so it is the answer."""
+
+    def make_cookies(self, response, request):
+        cookies = super().make_cookies(response, request)
+        for cookie in cookies:
+            cookie.from_reply = True
+        return cookies
+
+    def copy(self):
+        jar = type(self)()
+        jar.set_policy(self.get_policy())
+        jar.update(self)
+        return jar
+
+    def _find_no_duplicates(self, name, domain=None, path=None):
+        try:
+            return super()._find_no_duplicates(name, domain, path)
+        except CookieConflictError:
+            own = [c.value for c in self if c.name == name and path in (None, c.path)
+                   and not getattr(c, "from_reply", False)]
+            if domain is None and len(own) == 1:
+                return own[0]
+            raise
 
 
 def _full_url(url: str, params: Any) -> str:

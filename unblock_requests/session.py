@@ -1,15 +1,17 @@
 """The ``CloudflareSession`` drop-in, which chooses how to fetch each request."""
 import io
 import os
+import threading
 from http.cookiejar import CookieJar
 from typing import Any, Iterable
 
 import requests
+from requests.cookies import RequestsCookieJar
 from requests.models import PreparedRequest, Response
 from requests.utils import select_proxy
 
 from unblock_requests import browserless, flaresolverr, rotation
-from unblock_requests.base import LOG, _DEFAULT_HEADERS, _full_url, _make_response
+from unblock_requests.base import LOG, SessionJar, _DEFAULT_HEADERS, _full_url, _make_response
 from unblock_requests.credentials import (_COOKIE_NAME, _COOKIE_VALUE, _PUBLIC_COOKIES,
                                           _body_has_secret, _has_secret, _scrub,
                                           is_secret_name, redact_url_secrets)  # noqa: F401
@@ -23,6 +25,15 @@ _WAYBACK_AVAILABLE_API = "https://archive.org/wayback/available"
 _VALID_MODES = {"requests", "curl_cffi", "wayback", "flaresolverr", "browserless"}
 
 _DIRECT_MODES = {"requests", "curl_cffi"}
+
+
+class _Hop(threading.local):
+    """The request of this thread, as the cookie jar of curl_cffi sees it."""
+
+    def __init__(self) -> None:
+        self.foreign = False  # a redirect has led to another host than the first
+        self.sent: dict = {}  # cookies without a domain that went out, name -> host
+        self.added: list = []  # keys that curl_cffi before 0.16 added to the jar
 
 
 # name an archived copy also where the attributes are lost: pickle and copy
@@ -154,6 +165,9 @@ class CloudflareSession(_CurlFetch, requests.Session):
         self.timeout = timeout
         self.headers.update(_DEFAULT_HEADERS)
         self._curl: Any = None
+        self._curl_lock = threading.Lock()
+        self._hop = _Hop()
+        self.cookies = SessionJar()
 
     #: ``anon_requests`` sets it on a session that must send nothing without a proxy
     _anon_guarded = False
@@ -300,7 +314,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
         return flaresolverr.fetch(
             url, endpoint=self._fs_url() or "http://localhost:8191",
             timeout_ms=self._fs_timeout(), proxy=proxy,
-            jar=self.cookies if self._curl is None else self._curl.cookies)
+            jar=self.cookies)
 
     def _via_browserless(self, url: str) -> Response:
         # "networkidle2" never settles on ad/CF-heavy pages and 408s; default to
@@ -393,6 +407,8 @@ class CloudflareSession(_CurlFetch, requests.Session):
             raise
 
     def _dispatch(self, method: str, url: str, secret: bool, **kwargs) -> Response:
+        if type(self.cookies) is RequestsCookieJar:  # one that the program assigned
+            self.cookies.__class__ = SessionJar
         if self.timeout is not None:
             kwargs.setdefault("timeout", self.timeout)
         mode = self._resolved_mode()

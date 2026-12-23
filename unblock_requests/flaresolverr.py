@@ -6,7 +6,7 @@ from urllib.parse import unquote, urlsplit
 import requests
 from requests.models import Response
 
-from unblock_requests.base import _make_response
+from unblock_requests.base import _make_response, marking_replies
 from unblock_requests.detection import _FASTLY_TITLE, _page_title
 
 # the time that the browser of FlareSolverr gets to pass a Fastly challenge
@@ -59,6 +59,7 @@ def fetch(url: str, *, endpoint: str, timeout_ms: int, proxy: str | None,
     for cookie in cookies:
         # the pass is valid for each page of the site, so the next request needs no solver
         if cookie["name"].startswith("_fs_ch_"):
-            jar.set(cookie["name"], cookie["value"], domain=cookie["domain"])
+            with marking_replies(jar):
+                jar.set(cookie["name"], cookie["value"], domain=cookie["domain"])
     return _make_response(url, content=html.encode("utf-8"), status=status,
                           reason=responses.get(status, ""))
