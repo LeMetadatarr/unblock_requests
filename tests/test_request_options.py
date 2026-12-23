@@ -1,7 +1,9 @@
 """Each option of ``requests.Session.request``, and each attribute of the
 session, has in ``curl_cffi`` mode the meaning that it has in ``requests``: one
 table, and each case sends the same with both."""
+import copy
 import io
+import pickle
 import shutil
 import ssl
 import subprocess
@@ -60,6 +62,8 @@ class Handler(BaseHTTPRequestHandler):
         status, headers = 200, {}
         if url.path.startswith("/to/"):
             status, headers = int(url.query or 302), {"Location": url.path[4:]}
+        elif url.path == "/busy":
+            status = 429
         elif url.path == "/digest" and sent.get("authorization") != "Digest":
             status = 401
             headers = {"WWW-Authenticate": 'Digest realm="r", nonce="n", qop="auth"'}
@@ -356,3 +360,134 @@ def test_the_request_that_goes_to_requests_keeps_the_proxy_rule(web):
     assert session.get("http://site.invalid/digest", auth=HTTPDigestAuth("u", "p"),
                        timeout=5).status_code == 200
     assert {host for _, host, *_ in web.seen} == {"site.invalid"}
+
+
+def test_the_way_through_requests_keeps_the_time_limit(web, monkeypatch):
+    limits, send = [], requests.adapters.HTTPAdapter.send
+
+    def record(adapter, request, **kwargs):
+        limits.append(kwargs["timeout"])
+        return send(adapter, request, **kwargs)
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", record)
+    session = CloudflareSession(mode="curl_cffi")
+    session.get(web.url + "/digest", auth=HTTPDigestAuth("u", "p"))
+    session.get(web.url + "/digest", auth=HTTPDigestAuth("u", "p"), timeout=7)
+    assert set(limits) == {30, 7} and limits[0] == 30
+
+
+# what curl_cffi took and requests refuses
+def test_an_address_without_a_scheme(web):
+    session = CloudflareSession(mode="curl_cffi")
+    assert session.get(web.url.removeprefix("http://") + "/x", timeout=5).status_code == 200
+    assert [path for _, _, path, *_ in web.seen] == ["/x"]
+
+
+def test_a_number_and_a_leading_space_in_a_header(web):
+    session = CloudflareSession(mode="curl_cffi")
+    session.headers["X-Key"] = 1.5
+    session.get(web.url + "/x", headers={"X-Own": 5}, timeout=5)
+    session.get(web.url + "/x", headers={"X-Own": " v"}, timeout=5)
+    assert [(sent["x-own"], sent["x-key"]) for *_, sent, _ in web.seen] == [
+        ("5", "1.5"), ("v", "1.5")]
+
+
+def test_json_with_nan(web):
+    session = CloudflareSession(mode="curl_cffi")
+    session.post(web.url + "/x", json={"a": float("nan")}, timeout=5)
+    ((*_, sent, body),) = web.seen
+    assert (sent["content-type"], body) == ("application/json", b'{"a": NaN}')
+
+
+@pytest.mark.parametrize("where", ["request", "session"])
+def test_the_headers_come_back_with_the_redirect_to_the_first_host(web, where):
+    session = CloudflareSession(mode="curl_cffi")
+    headers = {"Authorization": "t", "Cookie": "c=1"}
+    if where == "session":
+        session.headers.update(headers)
+        headers = {}
+    session.get(f"{web.url}/to/{web.other}/to/{web.url}/end", headers=headers, timeout=5)
+    assert [(host, sent.get("authorization"), sent.get("cookie"))
+            for _, host, *_, sent, _ in web.seen] == [
+        ("127.0.0.1", "t", "c=1"), ("localhost", None, None), ("127.0.0.1", "t", "c=1")]
+
+
+@pytest.mark.parametrize("secret", ["netrc", "cert", "session-cert"])
+def test_a_netrc_login_and_a_client_certificate_are_secrets(monkeypatch, tmp_path, secret):
+    session = CloudflareSession(mode="wayback")
+    kwargs = {}
+    if secret == "netrc":
+        _netrc(monkeypatch, tmp_path)
+    elif secret == "cert":
+        kwargs["cert"] = "client.pem"
+    else:
+        session.cert = "client.pem"
+    monkeypatch.setattr(session, "_via_wayback",
+                        lambda *args: pytest.fail("the archive was asked"))
+    with pytest.raises(RuntimeError, match="credential"):
+        session.get("http://127.0.0.1/x", **kwargs)
+
+
+def test_an_unknown_option_is_said(web, caplog):
+    CloudflareSession(mode="curl_cffi").get(web.url + "/x", impersonate="safari", timeout=5)
+    (warning,) = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert "impersonate" in warning
+
+
+@pytest.mark.parametrize("option", ["data", "files"])
+def test_a_file_body_is_there_for_the_retry_after_429(web, monkeypatch, option):
+    from unblock_requests import rotation
+    sent = []
+
+    def fetch(method, url, *, headers, tries, send):
+        sent.append(requests.Request(method, url, data=send.get("data"),
+                                     files=send.get("files")).prepare().body)
+
+    monkeypatch.setattr(rotation, "fetch", fetch)
+    monkeypatch.setenv("UNBLOCK_REQUESTS_PROXY_ON_429", "1")
+    session = CloudflareSession(mode="curl_cffi", proxy_secrets=True)
+    given = io.BytesIO(b"the file")
+    given.name = "n.txt"
+    value = given if option == "data" else {"f": given}
+    session.post(web.url + "/busy", timeout=5, **{option: value})
+    assert b"the file" in web.seen[0][-1]
+    assert b"the file" in sent[0]
+    assert option == "data" or b'filename="n.txt"' in sent[0]
+
+
+def test_the_warning_names_curl_options(web, caplog):
+    CloudflareSession(mode="curl_cffi").get(web.url + "/digest", timeout=5,
+                                            auth=HTTPDigestAuth("u", "p"))
+    (warning,) = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert "curl_options" in warning
+
+
+def test_a_close_in_another_thread_does_not_take_the_curl_session_away():
+    class Closed(CloudflareSession):
+        """``close()`` of another thread comes right after the first look."""
+        looks = 0
+
+        @property
+        def _curl(self):
+            self.looks += 1
+            return vars(self).get("_made") if self.looks < 2 else None
+
+        @_curl.setter
+        def _curl(self, value):
+            vars(self)["_made"] = value
+
+    session = Closed(mode="curl_cffi")
+    vars(session)["_made"] = made = object()
+    session.looks = 0
+    assert session._curl_session() is made
+
+
+@pytest.mark.parametrize("twin", [copy.copy, lambda s: pickle.loads(pickle.dumps(s))],
+                         ids=["copy", "pickle"])
+@pytest.mark.parametrize("ip_family", [None, "ipv4"])
+def test_a_copy_of_the_session_sends(web, twin, ip_family):
+    session = CloudflareSession(mode="curl_cffi", ip_family=ip_family)
+    session.headers["X-Own"] = "1"
+    session.get(web.url + "/x", timeout=5)
+    assert twin(session).get(web.url + "/x", timeout=5).status_code == 200
+    assert [sent["x-own"] for *_, sent, _ in web.seen] == ["1", "1"]
