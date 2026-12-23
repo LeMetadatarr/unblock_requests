@@ -20,6 +20,15 @@ def wayback_raw_url(snapshot_url: str) -> str:
     return re.sub(r"(/web/\d+)/", r"\1id_/", snapshot_url, count=1)
 
 
+class _Snapshot(str):
+    """The HTML of a snapshot, with the address and the date of the copy."""
+
+    def __new__(cls, html: str, archive_url: str, archive_timestamp: str | None):
+        page = super().__new__(cls, html)
+        page.archive_url, page.archive_timestamp = archive_url, archive_timestamp
+        return page
+
+
 def _url_variants(url: str):
     seen = set()
     bare = re.sub(r"^https?://", "", url)
@@ -86,4 +95,5 @@ def wayback_html(url: str, *, timeout: float = 30.0,
         r.raise_for_status()
     except Exception:
         return None
-    return r.text
+    stamp = re.search(r"/web/(\d{14})", address)
+    return _Snapshot(r.text, address, snap.get("timestamp") or (stamp[1] if stamp else None))
