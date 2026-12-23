@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.2a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.3.2a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.3.1a1...1.3.2a1)
+
+**Merged pull requests:**
+
+- fix: warn about a wrong transport variable and survive a replaced requests.Session [\#82](https://github.com/LeMetadatarr/unblock_requests/pull/82) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.3.1a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.3.1a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.3.0a1...1.3.1a1)
