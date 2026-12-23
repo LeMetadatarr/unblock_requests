@@ -45,14 +45,16 @@ class SessionCookies(Cookies):
             self._hosts.setdefault(name, set()).add(host)
         return super().get_cookies_for_curl(request)
 
-    def _replaced(self, name: str, domain: str) -> None:
-        """A reply set or deleted *name* for *domain*: the cookie without a
-        domain, which went to such a host, goes."""
+    def _replaced(self, name: str, domain: str, path: str | None = None) -> None:
+        """A reply set or deleted *name* for *domain* and *path*: the cookie
+        without a domain of that path, which went to such a host, goes. No
+        *path* stands for any path."""
         if not any(covers(domain, host) for host in tuple(self._hosts.get(name, ()))):
             return
         jar = self.jar
         with jar._cookies_lock:
-            for cookie in [c for c in jar if c.name == name and not c.domain]:
+            for cookie in [c for c in jar if c.name == name and not c.domain
+                           and path in (None, c.path)]:
                 jar.clear(cookie.domain, cookie.path, cookie.name)
 
     def update_cookies_from_curl_changes(self, changes):
@@ -60,7 +62,7 @@ class SessionCookies(Cookies):
         super().update_cookies_from_curl_changes(changes)
         for change in changes:
             morsel = CurlMorsel.from_curl_format(change.partition(b"\t")[2])
-            self._replaced(morsel.name, morsel.hostname)
+            self._replaced(morsel.name, morsel.hostname, morsel.path)
 
     def update_cookies_from_curl(self, morsels):
         """curl_cffi before 0.16: each cookie that libcurl holds after the
@@ -74,7 +76,7 @@ class SessionCookies(Cookies):
         for morsel in replies:
             if (morsel.hostname, morsel.path, morsel.name) not in known:
                 hop.added.append((morsel.hostname, morsel.path, morsel.name))
-                self._replaced(morsel.name, morsel.hostname)
+                self._replaced(morsel.name, morsel.hostname, morsel.path)
         held = {m.name for m in morsels}
         for name, host in hop.sent.items():
             if name not in held:  # the reply deleted it

@@ -6,11 +6,12 @@ from http.cookiejar import CookieJar
 from typing import Any, Iterable
 
 import requests
+from requests.cookies import RequestsCookieJar
 from requests.models import PreparedRequest, Response
 from requests.utils import select_proxy
 
 from unblock_requests import browserless, flaresolverr, rotation
-from unblock_requests.base import LOG, _DEFAULT_HEADERS, _full_url, _make_response
+from unblock_requests.base import LOG, SessionJar, _DEFAULT_HEADERS, _full_url, _make_response
 from unblock_requests.credentials import (_COOKIE_NAME, _COOKIE_VALUE, _PUBLIC_COOKIES,
                                           _body_has_secret, _has_secret, _scrub,
                                           is_secret_name, redact_url_secrets)  # noqa: F401
@@ -145,9 +146,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
         self.headers.update(_DEFAULT_HEADERS)
         self._curl: Any = None
         self._hop = _Hop()
-
-    #: ``anon_requests`` sets it on a session that must send nothing without a proxy
-    _anon_guarded = False
+        self.cookies = SessionJar()
 
     #: ``anon_requests`` sets it on a session that must send nothing without a proxy
     _anon_guarded = False
@@ -378,6 +377,8 @@ class CloudflareSession(_CurlFetch, requests.Session):
             raise
 
     def _dispatch(self, method: str, url: str, secret: bool, **kwargs) -> Response:
+        if type(self.cookies) is RequestsCookieJar:  # one that the program assigned
+            self.cookies.__class__ = SessionJar
         if self.timeout is not None:
             kwargs.setdefault("timeout", self.timeout)
         mode = self._resolved_mode()

@@ -59,7 +59,8 @@ a scheme other than `http` or `https`. One `timeout` covers all the hops (see
 The mode sends the cookies of `session.cookies` by their domain, path, secure flag and expiry,
 and `session.cookies` keeps the cookies of each reply. A cookie without a domain goes to the
 first host of a request and not to another host after a redirect. A reply that sets or deletes
-its name for such a host removes it. It does not reach a host name without a dot, such as
+its name for such a host and the same path removes it. When the jar holds a name more than
+once, `session.cookies[name]` and `.get(name)` give the cookie without a domain. It does not reach a host name without a dot, such as
 `localhost`, and libcurl counts loopback as a secure context.
 
 ## Browsers

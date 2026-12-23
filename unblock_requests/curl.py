@@ -13,7 +13,7 @@ from requests.models import Response
 from requests.structures import CaseInsensitiveDict
 from requests.utils import requote_uri, resolve_proxies, select_proxy
 
-from unblock_requests.base import _full_url, _make_response
+from unblock_requests.base import SessionJar, _full_url, _make_response
 
 
 class _CurlBody(io.RawIOBase):
@@ -169,7 +169,7 @@ class _CurlFetch:
         """One curl_cffi request. An empty *proxy* means a direct connection.
         *foreign* marks a redirect to another host than the first."""
         if not isinstance(self.cookies, CookieJar):
-            self.cookies = cookiejar_from_dict(self.cookies)
+            self.cookies = cookiejar_from_dict(self.cookies, SessionJar())
         self._hop.foreign, self._hop.sent, self._hop.added = foreign, {}, []
         try:
             reply = self._curl_session().request(method, url, proxies={"all": proxy}, **kwargs)

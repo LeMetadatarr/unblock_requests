@@ -2,6 +2,7 @@
 import logging
 from typing import Any
 
+from requests.cookies import CookieConflictError, RequestsCookieJar
 from requests.models import PreparedRequest, Response
 from requests.structures import CaseInsensitiveDict
 from requests.utils import get_encoding_from_headers
@@ -16,6 +17,21 @@ _DEFAULT_HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 }
+
+
+class SessionJar(RequestsCookieJar):
+    """``session.cookies``. Where a name is in the jar more than once, one
+    cookie of that name without a domain is the program's, so it is the answer."""
+
+    def _find_no_duplicates(self, name, domain=None, path=None):
+        try:
+            return super()._find_no_duplicates(name, domain, path)
+        except CookieConflictError:
+            own = [c.value for c in self
+                   if c.name == name and not c.domain and path in (None, c.path)]
+            if domain is None and len(own) == 1:
+                return own[0]
+            raise
 
 
 def _full_url(url: str, params: Any) -> str:
