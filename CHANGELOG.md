@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.3a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.2.3a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.2.2a1...1.2.3a1)
+
+**Merged pull requests:**
+
+- fix: raise errors of curl\_cffi mode as requests errors too [\#65](https://github.com/LeMetadatarr/unblock_requests/pull/65) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.2.2a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.2.2a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.2.1a1...1.2.2a1)
@@ -239,6 +247,36 @@
 **Merged pull requests:**
 
 - feat: is\_blocked\(\) soft-block detection + keep curl\_cffi on fallback [\#8](https://github.com/LeMetadatarr/unblock_requests/pull/8) ([JarbasAl](https://github.com/JarbasAl))
+
+## [0.1.0](https://github.com/LeMetadatarr/unblock_requests/tree/0.1.0) (2026-05-30)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/0.1.0a1...0.1.0)
+
+## [0.1.0a1](https://github.com/LeMetadatarr/unblock_requests/tree/0.1.0a1) (2026-05-30)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/0.0.1a3...0.1.0a1)
+
+**Merged pull requests:**
+
+- feat: flaresolverr\_fallback — escalate blocked GETs to the solver [\#6](https://github.com/LeMetadatarr/unblock_requests/pull/6) ([JarbasAl](https://github.com/JarbasAl))
+
+## [0.0.1a3](https://github.com/LeMetadatarr/unblock_requests/tree/0.0.1a3) (2026-05-29)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/0.0.1a2...0.0.1a3)
+
+**Merged pull requests:**
+
+- Release 0.0.1a3 [\#5](https://github.com/LeMetadatarr/unblock_requests/pull/5) ([github-actions[bot]](https://github.com/apps/github-actions))
+
+## [0.0.1a2](https://github.com/LeMetadatarr/unblock_requests/tree/0.0.1a2) (2026-05-29)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/2a49289022bd7461e54304d78e15707c2ae28e8c...0.0.1a2)
+
+**Merged pull requests:**
+
+- Release 0.0.1a2 [\#3](https://github.com/LeMetadatarr/unblock_requests/pull/3) ([github-actions[bot]](https://github.com/apps/github-actions))
+- ci: add standard gh-automations workflows [\#2](https://github.com/LeMetadatarr/unblock_requests/pull/2) ([JarbasAl](https://github.com/JarbasAl))
+- chore: Configure Renovate [\#1](https://github.com/LeMetadatarr/unblock_requests/pull/1) ([renovate[bot]](https://github.com/apps/renovate))
 
 
 
