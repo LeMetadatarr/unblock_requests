@@ -117,7 +117,8 @@ class _CurlFetch:
             full, dict(per_request), None, None, None)["proxies"]
         configured = (any(per_request.values()) or any(self.proxies.values())
                       or (self.trust_env and any(k != "no" for k in getproxies())))
-        if configured:
+        # a session of anon_requests has to see each hop, also with no proxy set
+        if configured or self._anon_guarded:
             cr = self._follow_through_proxies(method, url, proxies, send)
         else:
             # an empty proxy keeps libcurl from reading the environment itself
@@ -166,8 +167,10 @@ class _CurlFetch:
                     send["timeout"] = left
             else:
                 send["timeout"] = timeout
-            cr = self._curl_request(method, url, select_proxy(url, proxies) or "",
-                                    allow_redirects=False, **send)
+            proxy = select_proxy(url, proxies) or ""
+            if not proxy and self._anon_guarded:
+                raise requests.exceptions.ProxyError(f"no proxy for {url}: nothing was sent")
+            cr = self._curl_request(method, url, proxy, allow_redirects=False, **send)
             location = cr.headers.get("location")
             if not (follow and location and cr.status_code in (301, 302, 303, 307, 308)):
                 return cr
