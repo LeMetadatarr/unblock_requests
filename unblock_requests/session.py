@@ -133,6 +133,9 @@ class CloudflareSession(_CurlFetch, requests.Session):
         self.headers.update(_DEFAULT_HEADERS)
         self._curl: Any = None
 
+    #: ``anon_requests`` sets it on a session that must send nothing without a proxy
+    _anon_guarded = False
+
     def close(self) -> None:
         """Close the underlying ``requests`` adapters *and* the lazily-created
         curl_cffi session (a separate native curl handle that ``Session.close()``
@@ -275,7 +278,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
         return flaresolverr.fetch(
             url, endpoint=self._fs_url() or "http://localhost:8191",
             timeout_ms=self._fs_timeout(), proxy=proxy,
-            jar=self.cookies if self._curl is None else self._curl.cookies)
+            jar=self.cookies)
 
     def _via_browserless(self, url: str) -> Response:
         # "networkidle2" never settles on ad/CF-heavy pages and 408s; default to

@@ -8,7 +8,8 @@ are the limits:
   The browser then connects directly, also to the hosts that a redirect leads to. See
   [Browsers](#browsers).
 - In the `requests` and `curl_cffi` modes, an `http://` page with only an `"https"` proxy goes
-  direct, as in `requests`.
+  direct, as in `requests`. This includes the `https` to `http` hop of a redirect. A session of
+  `anon_requests` does not go direct: it raises `ProxyError` for a hop that has no proxy.
 - The `requests` mode does not honour `curl_options={CurlOpt.PRE_PROXY: ...}`.
 
 ## Precedence
@@ -43,14 +44,19 @@ Keys can be a scheme (`http`, `https`), `all`, or a scheme and a host
 
 `curl_options` also sets the proxy in the `requests` mode and in `send()`.
 
-### Redirects in curl_cffi mode
+### Redirects and cookies in curl_cffi mode
 
-With a proxy in the session, the request or the environment, the session follows the redirects
-itself, so each hop gets its own proxy, as in `requests`. As in `requests`, a redirect does not carry a `Cookie` or `Proxy-Authorization`
-header that you set, and a redirect to another host does not carry `Authorization`. A redirect
-to another host also drops the `cookies=` of the request. The session refuses a redirect to
-a scheme other than `http` or `https`. One `timeout` covers all the hops (see
-[Timeouts](advanced.md#timeouts)). Without a proxy, libcurl follows the redirects.
+The session follows the redirects itself, so each hop gets its own proxy and cookies, as in
+`requests`. A redirect does not carry a `Cookie` or `Proxy-Authorization` header that you set,
+and a redirect to another host does not carry `Authorization`.
+
+Each hop sends the cookies of `session.cookies` and `cookies=` that the domain and path rules of
+`requests` give it, and `session.cookies` keeps the cookies of each reply. A cookie without a
+domain, as `cookies=` or `session.cookies.set(name, value)` make it, does not follow a redirect
+to another host.
+
+The session refuses a redirect to a scheme other than `http` or `https`. One `timeout` covers
+all the hops (see [Timeouts](advanced.md#timeouts)).
 
 ## Browsers
 
