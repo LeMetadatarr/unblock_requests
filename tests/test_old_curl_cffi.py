@@ -65,8 +65,7 @@ def test_no_curl_cffi_gives_no_warning(server, monkeypatch, caplog):
 
 
 @pytest.mark.parametrize("version", ["0.7.4", "0.8.0b7"])
-def test_a_release_that_leaks_credentials_is_not_used(server, monkeypatch, caplog, version):
-    """Releases before 0.9 send a header that a redirect dropped to the next host."""
+def test_a_release_before_the_floor_is_not_used(server, monkeypatch, caplog, version):
     url, seen = server
     monkeypatch.setattr(curl_cffi, "__version__", version)
     assert CloudflareSession(mode="curl_cffi").get(url, timeout=5).status_code == 200
@@ -90,6 +89,9 @@ def test_an_old_release_without_the_target_answers_through_requests(
     url, seen = server
     monkeypatch.delattr("curl_cffi.const.CurlIpResolve", raising=False)
     monkeypatch.setattr(curl_cffi, "__version__", version)
+    # newer releases do not have this name
+    monkeypatch.setattr("curl_cffi.requests.impersonate.normalize_browser_type", lambda t: t,
+                        raising=False)
     session = CloudflareSession(mode="curl_cffi", impersonate="chrome999")
     for _ in range(2):
         assert session.get(url, timeout=5).status_code == 200

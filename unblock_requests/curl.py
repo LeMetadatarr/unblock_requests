@@ -158,8 +158,7 @@ class _CurlFetch:
             from curl_cffi.const import CurlOpt  # type: ignore[import]
             release = tuple(int(part) for part in version.split(".")[:2])
             if release < (0, 9):
-                raise ImportError("curl_cffi 0.9.0 or later is needed, because older releases "
-                                  "send credentials to the host of a redirect")
+                raise ImportError("curl_cffi 0.9.0 or later is needed")
             if release < (0, 11) and self.impersonate:
                 _require_target(self.impersonate)
             options = dict(self.curl_options or {})
