@@ -25,6 +25,7 @@ CloudflareSession(
     masked_names: Iterable[str] = (),
     private: bool = False,
     proxy_secrets: bool = False,
+    masked_patterns: Iterable[str | re.Pattern] = (),
 )
 ```
 
@@ -50,6 +51,7 @@ inherited: `.headers`, `.params`, `.cookies`, `.mount`,
 | `timeout` | `None` | Default `timeout` in seconds for `request()` and the method shortcuts. A per-request `timeout` wins, and `timeout=None` on a request disables it. `session.send(prepared)` and the Wayback and solver fetches do not use it. In `curl_cffi` mode it caps the whole transfer. See [Timeouts](advanced.md#timeouts). |
 | `secret_names` | `()` | More parameter, header and body field names that hold a credential. |
 | `masked_names` | `()` | More names that are masked in logs and errors, and change nothing else. See [Masked names](#masked-names). |
+| `masked_patterns` | `()` | Regular expressions. Each match is masked in logs and errors. See [Masked patterns](#masked-patterns). |
 | `private` | `False` | Every request carries a credential. Also an argument of one request: `get(url, private=True)`. |
 | `proxy_secrets` | `False` | Lets a request with a credential or a cookie go through the rotating free proxies of `PROXY_ON_429`. |
 
@@ -97,7 +99,43 @@ session = CloudflareSession(masked_names=("client_id",), wayback_fallback=True)
 
 An error or a log line shows `client_id=***`, and the request can still go to the
 Wayback Machine and through the free proxies. A header with such a name is left
-out of `exc.request.headers`.
+out of `exc.request.headers` in `curl_cffi` mode.
+
+`secret_names`, `masked_names` and `masked_patterns` take a list or a tuple. One
+string in place of it raises `TypeError`.
+
+### Masked patterns
+
+A value in a path has no name, such as the token of a private link.
+`masked_patterns` takes regular expressions, as strings or as compiled patterns:
+
+```python
+session = CloudflareSession(masked_patterns=(r"/s-[A-Za-z0-9]+",))
+```
+
+In an error and in the log, `https://site.test/artist/track/s-AbC123` shows as
+`https://site.test/artist/track***`. The whole match is masked. A match in an
+address inside a parameter is masked too, also percent-encoded up to four times:
+`?url=https%3A%2F%2Fsite.test%2Ftrack%2Fs-AbC123` shows as
+`?url=https%3A%2F%2Fsite.test%2Ftrack***`. A word that is encoded more than four
+times shows as `***` as a whole.
+
+- Patterns are case-sensitive. Pass a compiled pattern with `re.IGNORECASE` to
+  change that.
+- `^` and `$` match the ends of the whole text, not of an address inside a longer
+  text, such as the message of an error.
+- The time that a pattern takes on a long text is the caller's own: a slow
+  pattern makes each error slow.
+- A token that stands only in a chained error or in a note of an error, and not
+  in the text of the error itself, stays in a traceback.
+
+A pattern changes only what is shown: the request, the archive address and
+`exc.request.url` hold the real value. It masks the text of an error that
+`request()` raises, the log line of an archived answer and the URLs in the
+headers of `exc.request`. In `curl_cffi` mode it masks a match in any header of
+`exc.request`. It does not mask the logs of `urllib3` or `curl`, or
+the message of `response.raise_for_status()`. A pattern that is not valid raises
+`re.error` when the session is made. A bytes pattern raises `TypeError`.
 
 ### Errors
 
@@ -124,6 +162,9 @@ An error of a streamed body is also a `requests.ConnectionError`. `exc.request` 
 `exc.request.headers` holds only headers that were sent. It does not hold `Authorization`,
 `Cookie`, `Proxy-Authorization` or a header that `secret_names` or `masked_names` names.
 In the other headers, the credentials of URLs are masked.
+In `requests` mode, `exc.request.headers` holds each header as it was sent, but the
+credentials of a URL in a header, such as `Referer`, are masked. Then
+`exc.request` is a copy, so `session.send(exc.request)` sends the masked header.
 An error that `request()` raises has no `__cause__` when its request carries a credential,
 or when its text holds one.
 

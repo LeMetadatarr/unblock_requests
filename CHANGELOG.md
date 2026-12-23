@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.0a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.3.0a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.2.5a1...1.3.0a1)
+
+**Merged pull requests:**
+
+- feat: add masked\_patterns to hide a part of a path in logs and errors [\#77](https://github.com/LeMetadatarr/unblock_requests/pull/77) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.2.5a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.2.5a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.2.4a1...1.2.5a1)
