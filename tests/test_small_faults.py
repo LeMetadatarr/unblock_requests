@@ -55,7 +55,7 @@ def in_solver_mode(**kwargs):
     ({}, {}, 60000, 90),
     ({}, {"timeout": None}, 60000, 90),
     ({}, {"timeout": 5}, 5000, 5),
-    ({"timeout": 5}, {}, 5000, 5),
+    ({"timeout": 5}, {}, 60000, 90),  # the session default is for direct requests
     ({"timeout": 5}, {"timeout": 8}, 8000, 8),
     ({}, {"timeout": (2, 7)}, 7000, (2, 7)),
     ({}, {"timeout": 75}, 60000, 75),

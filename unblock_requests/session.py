@@ -133,8 +133,8 @@ class CloudflareSession(_CurlFetch, requests.Session):
                                  ``<PREFIX>_FLARESOLVERR_FALLBACK``.
         timeout:                 default ``timeout`` in seconds for
                                  ``request()``. A per-request ``timeout``
-                                 wins, and caps a FlareSolverr solve. ``send()``
-                                 and the wayback fetches do not use it.
+                                 wins. ``send()`` and the wayback and solver
+                                 fetches do not use it.
         secret_names:            more query parameter and header names that mark
                                  a request as carrying a credential. Such a
                                  request is never sent to the Wayback Machine or
@@ -382,8 +382,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
             tries = int(self._env("PROXY_RETRIES") or "5")
         except ValueError:
             tries = 5
-        return rotation.fetch(method, url, headers=self.headers, tries=tries, send=kwargs,
-                              session_factory=_own_session)
+        return rotation.fetch(method, url, headers=self.headers, tries=tries, send=kwargs)
 
     # -- the fetch ways; curl_cffi is in _CurlFetch -----------------------
 
@@ -487,6 +486,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
     def _dispatch(self, method: str, url: str, secret: bool, **kwargs) -> Response:
         if type(self.cookies) is RequestsCookieJar:  # one that the program assigned
             self.cookies.__class__ = SessionJar
+        own_limit = kwargs.get("timeout")  # caps a solve; the session default does not
         if self.timeout is not None:
             kwargs.setdefault("timeout", self.timeout)
         if self.proxy_secrets and self._proxy_on_429():
@@ -496,7 +496,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
         is_get = method.upper() == "GET"
         proxies = kwargs.get("proxies")
         # only when there is one, so that an override without the argument still works
-        limit = {"timeout": kwargs["timeout"]} if kwargs.get("timeout") is not None else {}
+        limit = {"timeout": own_limit} if own_limit is not None else {}
 
         if mode == "browserless" and is_get and self._proxy_for_either_scheme(full, proxies):
             # its /content call has no proxy field, so the browser would go direct

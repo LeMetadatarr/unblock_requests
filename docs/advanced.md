@@ -139,9 +139,10 @@ shortcuts, such as `get()` and `post()`. It also applies to redirects.
 
 A FlareSolverr solve, in `flaresolverr` mode or for a blocked page:
 
-- The budget is `flaresolverr_timeout_ms` (default 60000). Without a time limit of the request
-  or the session, the HTTP POST to the solver waits for the budget plus 30 seconds.
-- A time limit caps the budget and the wait, also the two solves of a Fastly page together.
+- The budget is `flaresolverr_timeout_ms` (default 60000). Without a `timeout=` on the request,
+  the HTTP POST to the solver waits for the budget plus 30 seconds. The session default does not
+  change this.
+- The `timeout=` of a request caps the budget and the wait, also the two solves of a Fastly page together.
   Of a `(connect, read)` pair the read value is the cap. It never extends the budget.
 
 The Wayback and Browserless fetches use their own timeouts, not the time limit of the request:
