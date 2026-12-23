@@ -202,15 +202,15 @@ TABLE = {
     "netrc-no-trust-env": netrc_without_trust_env,
     "data-dict": plain("POST", data={"a": "1", "b": ["2", "3"]}),
     "data-pairs": plain("POST", data=[("a", "1"), ("a", "2")]),
-    "data-str": plain("POST", data="a=1"),
-    "data-bytes": plain("POST", data=b"\0\1"),
-    "data-file": body(lambda: {"data": io.BytesIO(b"file")}),
-    "data-generator": body(lambda: {"data": iter([b"a", b"b"])}),
-    "data-empty-post": plain("POST"),
+    "data-str": plain("POST", data="a=1", headers={"Content-Type": "x/y"}),
+    "data-bytes": plain("POST", data=b"\0\1", headers={"Content-Type": "x/y"}),
+    "data-file": body(lambda: {"data": io.BytesIO(b"file"), "headers": {"Content-Type": "x/y"}}),
+    "data-generator": body(lambda: {"data": iter([b"a", b"b"]), "headers": {"Content-Type": "x/y"}}),
+    "data-empty-post": plain("POST", headers={"Content-Type": "x/y"}),
     "json": plain("POST", json={"a": [1]}),
     "files": body(lambda: {"files": {"f": ("n.txt", io.BytesIO(b"file"))}, "data": {"a": "1"}}),
-    "put": plain("PUT", data=b"x"),
-    "patch": plain("PATCH", data=b"x"),
+    "put": plain("PUT", data=b"x", headers={"Content-Type": "x/y"}),
+    "patch": plain("PATCH", data=b"x", headers={"Content-Type": "x/y"}),
     "delete": plain("DELETE"),
     "head": plain("HEAD"),
     "options": plain("OPTIONS"),
@@ -225,7 +225,8 @@ TABLE = {
     "redirect-session-header-other-host": redirect({}, headers={"Authorization": "t"}),
     "redirect-auth-same-host": redirect({"auth": ("u", "p")}, where="url"),
     "redirect-post": redirect({"data": {"a": "1"}, "auth": ("u", "p")}, method="POST"),
-    "redirect-post-307": redirect({"data": b"x", "auth": ("u", "p")}, method="POST", code=307),
+    "redirect-post-307": redirect({"data": b"x", "auth": ("u", "p"),
+                                   "headers": {"Content-Type": "x/y"}}, method="POST", code=307),
     "proxy-auth": proxy_and_auth,
     "max-redirects": too_many_redirects,
 }
@@ -491,3 +492,46 @@ def test_a_copy_of_the_session_sends(web, twin, ip_family):
     session.get(web.url + "/x", timeout=5)
     assert twin(session).get(web.url + "/x", timeout=5).status_code == 200
     assert [sent["x-own"] for *_, sent, _ in web.seen] == ["1", "1"]
+
+
+# method and body after a redirect without a proxy, as libcurl sends them
+@pytest.mark.parametrize("auth", [{}, {"Authorization": "t"}], ids=["plain", "auth"])
+@pytest.mark.parametrize("code", [301, 302, 303, 307])
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+def test_the_method_and_body_after_a_redirect(web, method, code, auth):
+    session = CloudflareSession(mode="curl_cffi")
+    session.request(method, f"{web.url}/to/{web.url}/end?{code}", data="a=1", headers=auth,
+                    timeout=5)
+    command, *_, sent, body = web.seen[-1]
+    assert sent["content-type"] == "application/octet-stream"
+    if code == 307:
+        assert (command, body) == (method, b"a=1")
+    else:
+        assert (command, body) == ("GET" if method == "POST" else method, b"")
+
+
+BODIES = {"str": lambda: "a=1", "bytes": lambda: b"a=1", "empty-str": lambda: "",
+          "none": lambda: None, "bytesio": lambda: io.BytesIO(b"a=1"), "empty-dict": dict}
+
+
+@pytest.mark.parametrize("body", BODIES)
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+def test_the_content_type_is_the_one_of_curl_cffi(web, method, body):
+    from curl_cffi import requests as curl_requests
+    curl_requests.request(method, web.url + "/x", data=BODIES[body](), timeout=5)
+    session = CloudflareSession(mode="curl_cffi")
+    session.request(method, web.url + "/x", data=BODIES[body](), timeout=5)
+    session.request(method, web.url + "/x", data=BODIES[body](), headers={"content-type": "x/y"},
+                    timeout=5)
+    of_curl, of_session, of_caller = (sent.get("content-type") for *_, sent, _ in web.seen)
+    assert (of_session, of_caller) == (of_curl, "x/y")
+    if body in ("str", "bytes"):
+        assert of_session == "application/octet-stream"
+
+
+def test_a_url_in_the_query_of_an_address_without_a_scheme(web):
+    session = CloudflareSession(mode="curl_cffi")
+    address = web.url.removeprefix("http://") + "/x?next=http://a.test/"
+    session.get(address, params={"a": "1"}, timeout=5)
+    ((*_, query, _, _),) = web.seen
+    assert query == "next=http://a.test/&a=1"
