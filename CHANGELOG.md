@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.4a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.2.4a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.2.3a1...1.2.4a1)
+
+**Merged pull requests:**
+
+- fix: keep the browser fingerprint with an older curl\_cffi [\#61](https://github.com/LeMetadatarr/unblock_requests/pull/61) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.2.3a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.2.3a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.2.2a1...1.2.3a1)
