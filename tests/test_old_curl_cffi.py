@@ -49,6 +49,7 @@ def test_a_release_without_curlipresolve_keeps_the_browser_headers(server, monke
 
 def test_a_release_that_does_not_import_is_logged(server, monkeypatch, caplog):
     url, seen = server
+    monkeypatch.delattr(curl_cffi, "requests", raising=False)
     monkeypatch.setitem(sys.modules, "curl_cffi.requests", None)
     assert CloudflareSession(mode="curl_cffi").get(url, timeout=5).status_code == 200
     assert "sec-ch-ua" not in seen[0]
@@ -57,13 +58,8 @@ def test_a_release_that_does_not_import_is_logged(server, monkeypatch, caplog):
 
 
 def test_no_curl_cffi_gives_no_warning(server, monkeypatch, caplog):
-    def absent(name):
-        raise metadata.PackageNotFoundError(name)
-
     url, seen = server
     monkeypatch.setitem(sys.modules, "curl_cffi", None)
-    monkeypatch.setitem(sys.modules, "curl_cffi.requests", None)
-    monkeypatch.setattr(metadata, "version", absent)
     assert CloudflareSession(mode="curl_cffi").get(url, timeout=5).status_code == 200
     assert not _warnings(caplog)
 

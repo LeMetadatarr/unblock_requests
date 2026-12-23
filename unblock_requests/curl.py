@@ -69,8 +69,12 @@ class _CurlFetch:
 
     def _curl_session(self):
         if self._curl is None:
+            from curl_cffi import __version__ as version  # type: ignore[import]
             from curl_cffi import requests as cffi  # type: ignore[import]
             from curl_cffi.const import CurlOpt  # type: ignore[import]
+            if tuple(int(part) for part in version.split(".")[:2]) < (0, 9):
+                raise ImportError("curl_cffi 0.9.0 or later is needed, because older releases "
+                                  "send credentials to the host of a redirect")
             options = dict(self.curl_options or {})
             if self.ip_family:
                 # older releases do not have it, so only a pinned session asks

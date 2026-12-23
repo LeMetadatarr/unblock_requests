@@ -28,10 +28,12 @@ _DIRECT_MODES = {"requests", "curl_cffi"}
 
 def _warn_fallback(error: ImportError) -> None:
     """Warn when an installed ``curl_cffi`` cannot be used."""
+    if isinstance(error, ModuleNotFoundError) and error.name == "curl_cffi":
+        return  # not installed: requests is the expected way
     try:
         version = metadata.version("curl_cffi")
     except metadata.PackageNotFoundError:
-        return  # not installed: requests is the expected way
+        return
     LOG.warning("curl_cffi %s cannot be used (%s): the request goes out with requests, "
                 "without the browser fingerprint", version, error)
 
