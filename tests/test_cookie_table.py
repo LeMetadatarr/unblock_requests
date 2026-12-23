@@ -214,3 +214,32 @@ def test_a_cookie_set_during_a_request_stays(server):
     session._curl_request = set_meanwhile
     session.get(server.url("bank.test", "/a"), timeout=5)
     assert session.cookies.get("sid") == "MINE"
+
+
+def test_no_thread_gets_a_curl_session_without_the_jar(monkeypatch):
+    """Threads share the curl session: there is one, and it is complete before a
+    thread can see it. The first build waits here while a second thread asks."""
+    from unblock_requests.curl_cookies import SessionCookies
+    session = CloudflareSession(mode="curl_cffi")
+    real, seen, built = SessionCookies.__init__, [], []
+    building, go_on = threading.Event(), threading.Event()
+
+    def build(jar, owner):
+        seen.append(owner._curl)  # what another thread finds at this moment
+        building.set()
+        go_on.wait(5)
+        real(jar, owner)
+
+    monkeypatch.setattr(SessionCookies, "__init__", build)
+    first = threading.Thread(target=lambda: built.append(session._curl_session()))
+    first.start()
+    assert building.wait(5)
+    second = threading.Thread(target=lambda: built.append(session._curl_session()))
+    second.start()
+    second.join(0.5)  # it waits for the first one
+    early = list(built)
+    go_on.set()
+    first.join(5)
+    second.join(5)
+    assert (seen, early) == ([None], [])
+    assert built[0] is built[1] is session._curl

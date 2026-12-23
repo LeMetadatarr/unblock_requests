@@ -146,6 +146,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
         self.timeout = timeout
         self.headers.update(_DEFAULT_HEADERS)
         self._curl: Any = None
+        self._curl_lock = threading.Lock()
         self._hop = _Hop()
         self.cookies = SessionJar()
 
