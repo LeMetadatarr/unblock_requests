@@ -22,6 +22,7 @@ CloudflareSession(
     ip_family: str | None = None,
     timeout: float | None = None,
     secret_names: Iterable[str] = (),
+    masked_names: Iterable[str] = (),
     private: bool = False,
     proxy_secrets: bool = False,
 )
@@ -48,6 +49,7 @@ inherited: `.headers`, `.params`, `.cookies`, `.mount`,
 | `ip_family` | `None` | `"ipv4"` or `"ipv6"` restricts every connection of the session to that family (curl's IP resolve option in `curl_cffi` mode, a source-address adapter in `requests` mode). A pinned session never leaves the family, so the Wayback, FlareSolverr and proxy fallbacks are off, and the `wayback`, `flaresolverr` and `browserless` modes raise `ValueError`. In `curl_cffi` mode the connection is bound to the family's wildcard address (`CURLOPT_INTERFACE` `host!0.0.0.0` / `host!::`), so the kernel refuses a target of the other family however its literal is written (decimal, hex, short or mapped forms) and also for redirects; only `http` and `https` are accepted, redirects included. Redirects are followed by libcurl as for an unpinned session. One gap: libcurl cannot make an IPv6 socket v6-only, so on an `ipv6` pin a v4-mapped literal (`::ffff:a.b.c.d`) as a redirect target can reach IPv4; a mapped literal in the request URL itself is refused. In `requests` mode the adapter binds the same way and sets `IPV6_V6ONLY` on IPv6 sockets. |
 | `timeout` | `None` | Default `timeout` in seconds for `request()` and the method shortcuts. A per-request `timeout` wins, and `timeout=None` on a request disables it. `session.send(prepared)` and the Wayback and solver fetches do not use it. In `curl_cffi` mode it caps the whole transfer. See [Timeouts](advanced.md#timeouts). |
 | `secret_names` | `()` | More parameter, header and body field names that hold a credential. |
+| `masked_names` | `()` | More names that are masked in logs and errors, and change nothing else. See [Masked names](#masked-names). |
 | `private` | `False` | Every request carries a credential. Also an argument of one request: `get(url, private=True)`. |
 | `proxy_secrets` | `False` | Lets a request with a credential or a cookie go through the rotating free proxies of `PROXY_ON_429`. |
 
@@ -83,6 +85,20 @@ The text of an exception that `request()` raises shows the URL with these values
 masked. `exc.request` and `exc.response` keep the real URL, and so does the
 message of `response.raise_for_status()`.
 
+### Masked names
+
+A value can be public and still not belong in a log, such as a `client_id` that a
+site puts in its own pages. `secret_names` marks a request as carrying a
+credential, so such a request gets no archive copy. `masked_names` only masks:
+
+```python
+session = CloudflareSession(masked_names=("client_id",), wayback_fallback=True)
+```
+
+An error or a log line shows `client_id=***`, and the request can still go to the
+Wayback Machine and through the free proxies. A header with such a name is left
+out of `exc.request.headers`.
+
 ### Errors
 
 In `curl_cffi` mode a failure raises an error that is of two classes: the class that
@@ -106,8 +122,10 @@ A header value that contains a line break gives `InvalidHeader`.
 
 An error of a streamed body is also a `requests.ConnectionError`. `exc.request` has no body.
 `exc.request.headers` holds only headers that were sent. It does not hold `Authorization`,
-`Cookie`, `Proxy-Authorization` or a header that `secret_names` names.
-An error whose text holds a credential has no `__cause__`.
+`Cookie`, `Proxy-Authorization` or a header that `secret_names` or `masked_names` names.
+In the other headers, the credentials of URLs are masked.
+An error that `request()` raises has no `__cause__` when its request carries a credential,
+or when its text holds one.
 
 ### Mode resolution (explicit, then env, then auto)
 
