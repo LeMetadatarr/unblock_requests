@@ -59,8 +59,10 @@ def wayback_html(url: str, *, timeout: float = 30.0,
         snap = None
     if not snap:
         return None
+    # the answer names the snapshot with plain http
+    address = re.sub(r"^http://web\.archive\.org/", "https://web.archive.org/", snap["url"])
     try:
-        r = get(wayback_raw_url(snap["url"]), headers=headers, timeout=timeout)
+        r = get(wayback_raw_url(address), headers=headers, timeout=timeout)
         r.raise_for_status()
     except Exception:
         return None
