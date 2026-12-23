@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.1a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.2.1a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.2.0a1...1.2.1a1)
+
+**Merged pull requests:**
+
+- fix: send session.cookies in curl\_cffi mode and keep the cookies of replies there [\#62](https://github.com/LeMetadatarr/unblock_requests/pull/62) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.2.0a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.2.0a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.1.4a1...1.2.0a1)
