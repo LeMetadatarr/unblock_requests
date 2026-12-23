@@ -145,14 +145,16 @@ def test_each_reply_of_a_redirect_has_the_marks(root):
             assert (marks(one), named(one)) == ((None, None), (None, None))
 
 
-def test_the_fallback_warns_once_and_without_the_token(root, caplog):
+def test_the_fallback_warns_once_for_each_archived_reply(root, caplog):
     s = CloudflareSession(mode="requests", wayback_fallback=True)
     with caplog.at_level(logging.WARNING):
-        s.get(f"{root}/blocked/Zq8xK2mN7pL4vR9tB3wY6cH1")
+        s.get(f"{root}/blocked?page=2")
         s.get(f"{root}/page")
+        with pytest.raises(RuntimeError):  # a token never goes to the archive
+            s.get(f"{root}/blocked/Zq8xK2mN7pL4vR9tB3wY6cH1")
     said = [r.getMessage() for r in caplog.records if "archived" in r.getMessage()]
     assert said == [f"the live request failed, so an archived page answers for "
-                    f"{root}/blocked/***"]
+                    f"{root}/blocked?page=2"]
 
 
 @pytest.mark.parametrize("mode", ["wayback", "requests"])
