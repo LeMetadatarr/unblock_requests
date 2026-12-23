@@ -118,10 +118,10 @@ class _CurlFetch:
             from unblock_requests.curl_cookies import SessionCookies
             self._curl = cffi.Session(impersonate=self.impersonate, curl_options=options)
             jar = SessionCookies(self)
-            # releases before 0.8 keep the jar in `cookies`; later ones have a setter
-            # there that copies it, and keep it in `_cookies`
-            self._curl.cookies = jar
+            # not the `cookies` setter, which copies the jar. Releases before 0.8
+            # have no setter and keep the jar in the plain attribute `cookies`
             self._curl._cookies = jar
+            vars(self._curl)["cookies"] = jar
             self._curl.headers.update(self.headers)
         return self._curl
 
