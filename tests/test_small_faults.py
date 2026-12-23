@@ -5,6 +5,7 @@ import json
 import logging
 import subprocess
 import sys
+from unittest.mock import MagicMock
 
 import pytest
 import requests
@@ -66,6 +67,13 @@ def test_a_valid_or_unused_variable_does_not_warn(monkeypatch, caplog, value, kw
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send",
                         lambda self, request, **kw: reply("direct"))
     CloudflareSession(**kwargs).get(URL)
+    assert not caplog.records
+
+
+def test_an_ip_family_pin_raises_for_a_wrong_variable_without_the_warning(monkeypatch, caplog):
+    monkeypatch.setenv("UNBLOCK_REQUESTS_TRANSPORT", "Waybakc")
+    with pytest.raises(ValueError, match="ip_family"):
+        CloudflareSession(ip_family="ipv4").get(URL)
     assert not caplog.records
 
 
@@ -136,6 +144,58 @@ def test_a_class_of_the_caller_still_sends_the_archive_requests(monkeypatch, arc
     monkeypatch.setattr(requests, "Session", Mine)
     assert session.get(URL).text == "kept"
     assert len(seen) == len(archive) == 2
+
+
+def answering(seen, name):
+    """A ``CloudflareSession`` of the caller that answers itself from ``name()``."""
+    def method(self, *args, **kwargs):
+        url = args[-1]
+        seen.append(url)
+        return reply(json.dumps(ARCHIVE) if "/wayback/available" in url else "kept")
+
+    return type("Fake", (CloudflareSession,), {name: method})
+
+
+def spec_mock(seen):
+    mock = MagicMock(spec=CloudflareSession)
+    mock.__enter__.return_value = mock
+    mock.get.side_effect = lambda url, **kwargs: (
+        seen.append(url),
+        reply(json.dumps(ARCHIVE) if "/wayback/available" in url else "kept"))[1]
+    return lambda: mock
+
+
+@pytest.mark.parametrize("both_names", [False, True], ids=["Session", "sessions-too"])
+@pytest.mark.parametrize("make", [lambda seen: answering(seen, "request"),
+                                  lambda seen: answering(seen, "get"), spec_mock],
+                         ids=["own-request", "own-get", "spec-mock"])
+def test_a_stand_in_of_the_caller_catches_the_archive_requests(monkeypatch, archive, make,
+                                                               both_names):
+    seen = []
+    session = CloudflareSession(mode="wayback")
+    stand_in = make(seen)
+    monkeypatch.setattr(requests, "Session", stand_in)
+    if both_names:
+        monkeypatch.setattr(requests.sessions, "Session", stand_in)
+    assert session.get(URL).text == "kept"
+    assert len(seen) == 2 and not archive
+
+
+@pytest.mark.xfail(reason="unblock_requests#83", raises=RecursionError, strict=True)
+def test_a_patched_subclass_that_calls_the_base_in_wayback_mode(monkeypatch, archive):
+    depth = []
+
+    class Logging(CloudflareSession):
+        def request(self, method, url, **kwargs):
+            depth.append(url)
+            if len(depth) > 2:
+                raise RecursionError("the archive request came back into the library")
+            return super().request(method, url, **kwargs)
+
+    monkeypatch.setenv("UNBLOCK_REQUESTS_TRANSPORT", "wayback")
+    session = CloudflareSession()
+    monkeypatch.setattr(requests, "Session", Logging)
+    assert session.get(URL).text == "kept"
 
 
 class Mine(ORIGINAL):

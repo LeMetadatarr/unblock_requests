@@ -22,9 +22,11 @@ requests.Session = unblock_requests.CloudflareSession   # nuclear option
 
 Prefer passing the session explicitly. The patch above is global. For its own archive requests
 and 429 retries the library still asks `requests.Session`, so a class that you put there, such as
-a proxy or a mock, applies to them. When that gives a `CloudflareSession`, the library uses the
-original `requests.Session`. `anon_requests` asks `requests.Session` itself to check its proxies,
-so with `PROXY_ON_429` those checks use the patched class.
+a proxy or a mock, applies to them. When that gives a `CloudflareSession` with no `request()` or
+`get()` of its own, the library uses the original `requests.Session`. A subclass that overrides
+one of them and calls the base class does not work there in `wayback` mode. `anon_requests`
+asks `requests.Session` itself to check its proxies, so with `PROXY_ON_429` those checks use the
+patched class.
 
 ## Per-request and session-wide config
 

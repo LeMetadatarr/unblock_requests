@@ -78,9 +78,12 @@ _ORIGINAL_SESSION = requests.sessions.Session
 def _own_session() -> requests.Session:
     """A session for a request of the library itself. ``requests.Session`` makes it,
     so that a class of the caller, such as a proxy or a mock, still applies, unless
-    it makes a :class:`CloudflareSession`, which would call the library again."""
+    it makes a :class:`CloudflareSession` with no ``request()`` or ``get()`` of its
+    own, which would call the library again."""
     session = requests.Session()
-    if not isinstance(session, CloudflareSession):
+    cls = type(session)  # a mock with a spec passes isinstance(), not issubclass()
+    if not (issubclass(cls, CloudflareSession) and cls.request is CloudflareSession.request
+            and cls.get is CloudflareSession.get):
         return session
     session.close()
     return _ORIGINAL_SESSION()
@@ -276,14 +279,14 @@ class CloudflareSession(_CurlFetch, requests.Session):
             return self.cf_mode
         env = self._env("TRANSPORT").lower()
         if env:
+            if self.ip_family and env not in _DIRECT_MODES:
+                raise ValueError(f"ip_family cannot be combined with transport {env!r}")
             if env not in _VALID_MODES and env != self._bad_transport:
                 self._bad_transport = env
                 LOG.warning("%s_TRANSPORT is %r, which is not a mode (%s): the request goes out "
                             "with requests", self.env_prefix,
                             redact_url_secrets(self._env("TRANSPORT")),
                             ", ".join(sorted(_VALID_MODES)))
-            if self.ip_family and env not in _DIRECT_MODES:
-                raise ValueError(f"ip_family cannot be combined with transport {env!r}")
             return env
         if self.ip_family:
             return "curl_cffi"
