@@ -230,6 +230,8 @@ def test_via_curl_response_respects_real_content_type(monkeypatch):
             self.reason = "OK"
 
     class FakeCurlSession:
+        cookies = SimpleNamespace()
+
         def request(self, method, url, **kwargs):
             return FakeCurlResponse()
 
@@ -433,6 +435,7 @@ def test_no_session_timeout_leaves_requests_unchanged():
 class _FakeCurl:
     def __init__(self):
         self.kwargs = []
+        self.cookies = SimpleNamespace()
 
     def request(self, method, url, **kwargs):
         self.kwargs.append(kwargs)

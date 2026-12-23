@@ -138,7 +138,9 @@ class _CurlFetch:
         secure and expiry rules."""
         from curl_cffi.requests import Cookies  # type: ignore[import]
         curl = self._curl_session()
-        curl.cookies = jar = self.cookies  # the same jar, not a copy
+        # the same jar, not a copy. Releases before 0.8 have no setter that
+        # wraps a CookieJar, so the jar goes into their Cookies object
+        curl.cookies.jar = jar = self.cookies
         before = {(c.domain, c.path, c.name) for c in jar}
         sent = {(c.name, c.value) for c in jar if not c.domain}
         sent.update((c.name, c.value) for c in Cookies(kwargs.get("cookies")).jar)

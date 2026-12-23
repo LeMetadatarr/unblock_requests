@@ -59,7 +59,7 @@ a scheme other than `http` or `https`. One `timeout` covers all the hops (see
 
 libcurl sends the cookies of `session.cookies` by their domain, path, secure flag and expiry, and
 `session.cookies` keeps the cookies of each reply. A cookie without a domain goes only to the
-host of the request.
+host of the request. It does not reach a host name without a dot, such as `localhost`.
 
 ## Browsers
 
