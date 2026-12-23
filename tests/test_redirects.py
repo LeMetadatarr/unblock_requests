@@ -142,8 +142,6 @@ def test_safe_redirects_of_curl_cffi_stay_with_libcurl():
     calls = []
 
     class Curl:
-        cookies = SimpleNamespace()
-
         def request(self, method, url, **kwargs):
             calls.append(kwargs.get("allow_redirects"))
             reply = requests.Response()
@@ -166,7 +164,7 @@ def test_a_pinned_session_refuses_a_mapped_literal_in_a_redirect_target():
     calls = []
 
     class Curl:
-        cookies, headers, timeout = SimpleNamespace(), {}, 30
+        headers, timeout = {}, 30
 
         def request(self, method, url, **kwargs):
             calls.append(url)
