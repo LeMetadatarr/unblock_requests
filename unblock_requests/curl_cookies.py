@@ -7,6 +7,8 @@ from curl_cffi.requests import Cookies  # type: ignore[import]
 from curl_cffi.requests.cookies import CurlMorsel  # type: ignore[import]
 from requests.cookies import RequestsCookieJar
 
+from unblock_requests.base import marking_replies
+
 
 def covers(domain: str, host: str) -> bool:
     """Whether a cookie of *domain* goes to *host*."""
@@ -59,7 +61,8 @@ class SessionCookies(Cookies):
 
     def update_cookies_from_curl_changes(self, changes):
         """curl_cffi 0.16 and later: what the replies changed."""
-        super().update_cookies_from_curl_changes(changes)
+        with marking_replies(self.jar):
+            super().update_cookies_from_curl_changes(changes)
         for change in changes:
             morsel = CurlMorsel.from_curl_format(change.partition(b"\t")[2])
             self._replaced(morsel.name, morsel.hostname, morsel.path)
@@ -70,9 +73,13 @@ class SessionCookies(Cookies):
         hop = self._session._hop
         loose = {c.name: c.value for c in self.jar if not c.domain}
         known = {(c.domain, c.path, c.name) for c in self.jar}
+        # libcurl writes a domain cookie back with a dot before the domain
+        dotted = {(f".{c.domain}", c.path, c.name, c.value) for c in self.jar if c.domain}
         replies = [m for m in morsels
-                   if not (loose.get(m.name) == m.value and m.hostname == hop.sent.get(m.name))]
-        super().update_cookies_from_curl(replies)
+                   if not (loose.get(m.name) == m.value and m.hostname == hop.sent.get(m.name))
+                   and (m.hostname, m.path, m.name, m.value) not in dotted]
+        with marking_replies(self.jar):
+            super().update_cookies_from_curl(replies)
         for morsel in replies:
             if (morsel.hostname, morsel.path, morsel.name) not in known:
                 hop.added.append((morsel.hostname, morsel.path, morsel.name))
