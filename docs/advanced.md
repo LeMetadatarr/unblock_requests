@@ -63,7 +63,7 @@ captcha widget. A branded block page with metadata and no vendor markup is not f
 
 A `cf-mitigated: challenge` header, or Cloudflare challenge script near the start of the page,
 is enough alone. The `jsd` script that Cloudflare adds to normal pages does not count.
-FlareSolverr reports status 200 for every page, so its answer is judged by the
+FlareSolverr itself reports status 200 for every page, so its answer is judged by the
 content.
 
 On a live **GET**:

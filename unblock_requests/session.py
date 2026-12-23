@@ -10,6 +10,7 @@ import os
 import re
 import socket
 import time
+from http.client import responses
 from http.cookiejar import CookieJar
 from urllib.parse import parse_qsl, unquote, unquote_plus, urljoin, urlsplit
 from urllib.request import getproxies
@@ -961,24 +962,27 @@ class CloudflareSession(requests.Session):
             # rotated proxy (e.g. from anon_requests) reaches the solved request.
             payload["proxy"] = _solver_proxy(proxy)
 
-        def solve(**extra: Any) -> tuple[str, list[dict]]:
+        def solve(**extra: Any) -> tuple[str, int, list[dict]]:
             resp = requests.post(f"{endpoint}/v1", json={**payload, **extra},
                                  timeout=timeout_ms / 1000 + 30)
             resp.raise_for_status()
             data = resp.json()
-            return _flaresolverr_extract(data), (data.get("solution") or {}).get("cookies") or []
+            html = _flaresolverr_extract(data)
+            solution = data.get("solution") or {}
+            return html, solution.get("status") or 200, solution.get("cookies") or []
 
-        html, cookies = solve()
+        html, status, cookies = solve()
         if _page_title(html) == _FASTLY_TITLE:
             # FlareSolverr does not know the Fastly page and returns it before the
             # browser has passed it
-            html, cookies = solve(waitInSeconds=_FASTLY_WAIT_SECONDS)
+            html, status, cookies = solve(waitInSeconds=_FASTLY_WAIT_SECONDS)
         jar = self.cookies if self._curl is None else self._curl.cookies
         for cookie in cookies:
             # the pass is valid for each page of the site, so the next request needs no solver
             if cookie["name"].startswith("_fs_ch_"):
                 jar.set(cookie["name"], cookie["value"], domain=cookie["domain"])
-        return _make_response(url, content=html.encode("utf-8"))
+        return _make_response(url, content=html.encode("utf-8"), status=status,
+                              reason=responses.get(status, ""))
 
     def _via_browserless(self, url: str) -> Response:
         endpoint = (self._bl_url() or "http://localhost:3600").rstrip("/")
