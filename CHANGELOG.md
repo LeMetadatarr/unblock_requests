@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.0a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.1.0a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.0.0a1...1.1.0a1)
+
+**Merged pull requests:**
+
+- feat: retry through rotating proxies on HTTP 429 [\#52](https://github.com/LeMetadatarr/unblock_requests/pull/52) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.0.0a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.0.0a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/0.4.6a1...1.0.0a1)
