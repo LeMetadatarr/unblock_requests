@@ -82,3 +82,36 @@ def test_the_fallback_is_said_once_for_a_session(server, monkeypatch, caplog):
     for _ in range(3):
         session.get(url, timeout=5)
     assert len(seen) == 3 and len(_warnings(caplog)) == 1
+
+
+@pytest.mark.parametrize("version", ["0.9.0", "0.10.0"])
+def test_an_old_release_without_the_target_answers_through_requests(
+        server, monkeypatch, caplog, version):
+    url, seen = server
+    monkeypatch.delattr("curl_cffi.const.CurlIpResolve", raising=False)
+    monkeypatch.setattr(curl_cffi, "__version__", version)
+    session = CloudflareSession(mode="curl_cffi", impersonate="chrome999")
+    for _ in range(2):
+        assert session.get(url, timeout=5).status_code == 200
+    assert len(seen) == 2 and "sec-ch-ua" not in seen[0]
+    (warning,) = _warnings(caplog)
+    assert "chrome999" in warning and metadata.version("curl_cffi") in warning
+
+
+def test_a_newer_release_without_the_target_raises(server, monkeypatch):
+    url, seen = server
+    monkeypatch.setattr(curl_cffi, "__version__", "0.11.0")
+    with pytest.raises(curl_cffi.requests.exceptions.ImpersonateError):
+        CloudflareSession(mode="curl_cffi", impersonate="chrome999").get(url, timeout=5)
+    assert not seen
+
+
+def test_an_import_error_of_a_hook_is_not_a_fallback(server, caplog):
+    url, seen = server
+
+    def hook(response, **kwargs):
+        raise ImportError("a module of the program")
+
+    with pytest.raises(ImportError, match="of the program"):
+        CloudflareSession(mode="curl_cffi").get(url, timeout=5, hooks={"response": hook})
+    assert len(seen) == 1 and not _warnings(caplog)
