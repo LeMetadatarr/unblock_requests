@@ -122,12 +122,16 @@ default:
   `browserless_timeout_ms` (default 60000). The HTTP POST to the service waits
   for the budget plus 30 seconds. A non-GET request goes to the site directly
   and uses the session default.
-- `wayback`: archive.org calls use a 30-second timeout. They use https. When a
-  call over https fails for any reason but an error status, the same call goes
-  over plain http, the last try. A network that blocks https to the archive
-  therefore sends the page address in clear text. The rest of that lookup uses
-  plain http only, so a dead archive costs at most one wait more. The next
-  lookup tries https again.
+- `wayback`: archive.org calls use a 30-second timeout, or `wayback_timeout`. A
+  lookup makes up to four calls, three forms of the address and the snapshot,
+  and one more after a failed https call. With the default it can therefore take
+  about 150 seconds after the live attempt, and more when the archive answers
+  slowly. The calls use https. When a call over
+  https fails for any reason but an error status, the same call goes over plain
+  http, the last try. A network that blocks https to the archive therefore sends
+  the page address in clear text. The rest of that lookup uses plain http only,
+  so a dead archive costs at most one wait more. The next lookup tries https
+  again.
 
 ## Driving the transports directly
 
