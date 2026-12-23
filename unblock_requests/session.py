@@ -8,10 +8,10 @@ from typing import Any, Iterable
 import requests
 from requests.cookies import RequestsCookieJar
 from requests.models import PreparedRequest, Response
-from requests.utils import select_proxy
+from requests.utils import get_netrc_auth, select_proxy
 
 from unblock_requests import browserless, flaresolverr, rotation
-from unblock_requests.base import LOG, SessionJar, _DEFAULT_HEADERS, _full_url, _make_response
+from unblock_requests.base import LOG, SessionJar, _DEFAULT_HEADERS, _full_url, _make_response, _with_scheme
 from unblock_requests.credentials import (_COOKIE_NAME, _COOKIE_VALUE, _PUBLIC_COOKIES,
                                           _body_has_secret, _has_secret, _scrub,
                                           is_secret_name, redact_url_secrets)  # noqa: F401
@@ -173,6 +173,16 @@ class CloudflareSession(_CurlFetch, requests.Session):
     #: ``anon_requests`` sets it on a session that must send nothing without a proxy
     _anon_guarded = False
 
+    def __getstate__(self) -> dict:
+        state = dict(vars(self))
+        for name in ("_curl", "_curl_lock", "_hop"):  # they belong to this process
+            del state[name]
+        return state
+
+    def __setstate__(self, state: dict) -> None:
+        vars(self).update(state)
+        self._curl, self._curl_lock, self._hop = None, threading.Lock(), _Hop()
+
     def close(self) -> None:
         """Close the underlying ``requests`` adapters *and* the lazily-created
         curl_cffi session (a separate native curl handle that ``Session.close()``
@@ -247,7 +257,8 @@ class CloudflareSession(_CurlFetch, requests.Session):
         """Whether the URL, the authentication or a header holds a credential.
         Cookies do not count here: the archive never gets them."""
         headers = {**self.headers, **(kwargs.get("headers") or {})}
-        return bool(kwargs.get("auth") or self.auth
+        return bool(kwargs.get("auth") or self.auth or kwargs.get("cert") or self.cert
+                    or (self.trust_env and get_netrc_auth(_with_scheme(url)))
                     or _has_secret(_full_url(url, self.params), headers, self.secret_names))
 
     def _private_cookie(self, kwargs: dict) -> str | None:
@@ -412,6 +423,8 @@ class CloudflareSession(_CurlFetch, requests.Session):
             self.cookies.__class__ = SessionJar
         if self.timeout is not None:
             kwargs.setdefault("timeout", self.timeout)
+        if self.proxy_secrets and self._proxy_on_429():
+            rotation.keep_bodies(kwargs)  # the retry sends them a second time
         mode = self._resolved_mode()
         full = _full_url(url, kwargs.get("params"))
         is_get = method.upper() == "GET"

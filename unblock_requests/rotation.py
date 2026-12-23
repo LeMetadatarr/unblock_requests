@@ -1,8 +1,34 @@
 """Retry a request through rotating proxies, with ``anon_requests``."""
+from typing import Mapping
+
 import requests
 from requests.models import Response
+from requests.utils import guess_filename
 
 from unblock_requests.base import LOG
+
+
+def keep_bodies(send: dict) -> None:
+    """Replace each body that can be read one time, in ``data`` or ``files``
+    of *send*, with its bytes."""
+    data = send.get("data")
+    if hasattr(data, "read"):
+        send["data"] = data.read()
+    elif hasattr(data, "__next__"):
+        send["data"] = b"".join(p.encode() if isinstance(p, str) else p for p in data)
+    files = send.get("files")
+    if not files:
+        return
+    kept = []
+    for key, value in files.items() if isinstance(files, Mapping) else files:
+        if isinstance(value, (tuple, list)):
+            name, content, *rest = value
+        else:
+            name, content, rest = guess_filename(value) or key, value, []
+        if hasattr(content, "read"):
+            content = content.read()
+        kept.append((key, (name, content, *rest)))
+    send["files"] = kept
 
 
 def fetch(method: str, url: str, *, headers: dict, tries: int, send: dict) -> Response | None:

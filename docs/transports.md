@@ -36,8 +36,14 @@ netrc, `hooks`, `verify`, `cert`, `proxies`, `max_redirects`, `stream`, `trust_e
 meaning that they have in `requests`. A request with an `Authorization` header follows its
 redirects in the library, so the header does not go to another host.
 
+As `curl_cffi` does, the mode also takes an address without a scheme, a number or leading
+spaces in a header value, and NaN in `json=`. Without a proxy, the `Authorization` and `Cookie`
+headers come back when a redirect returns to the first host. As in `requests`, a `None` value
+in `data` or `params` is left out, JSON has spaces and a body gets no made-up `Content-Type`.
+An unknown option gives a warning.
+
 A request goes through plain `requests`, with one warning and without the browser
-fingerprint, for an auth that answers the reply (digest auth) and for a `verify` that is a
+fingerprint and `curl_options`, for an auth that answers the reply (digest auth) and for a `verify` that is a
 directory.
 
 A response hook runs on the last reply only. A redirect to a host of the netrc file gets no

@@ -62,6 +62,11 @@ class SessionJar(RequestsCookieJar):
             raise
 
 
+def _with_scheme(url: str) -> str:
+    """*url* with ``http://`` when it has no scheme, as libcurl reads it."""
+    return url if "://" in url else f"http://{url}"
+
+
 def _full_url(url: str, params: Any) -> str:
     """Bake query *params* into *url* using requests' own encoder."""
     if not params:
