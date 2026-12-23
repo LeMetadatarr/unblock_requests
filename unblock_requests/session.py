@@ -25,10 +25,19 @@ _VALID_MODES = {"requests", "curl_cffi", "wayback", "flaresolverr", "browserless
 _DIRECT_MODES = {"requests", "curl_cffi"}
 
 
+# name an archived copy also where the attributes are lost: pickle and copy
+_ARCHIVE_URL_HEADER = "X-Unblock-Archive-Url"
+_ARCHIVE_TIMESTAMP_HEADER = "X-Unblock-Archive-Timestamp"
+
+
 def _mark_live(resp: Response) -> Response:
-    """Give a reply the archive marks, ``None`` unless the archive set them."""
-    vars(resp).setdefault("archive_url", None)
-    vars(resp).setdefault("archive_timestamp", None)
+    """Give a reply and its history the archive marks, ``None`` and no header
+    unless the archive set them."""
+    for reply in (*resp.history, resp):
+        if vars(reply).setdefault("archive_url", None) is None:
+            reply.headers.pop(_ARCHIVE_URL_HEADER, None)  # only the archive sets it
+            reply.headers.pop(_ARCHIVE_TIMESTAMP_HEADER, None)
+        vars(reply).setdefault("archive_timestamp", None)
     return resp
 
 
@@ -362,6 +371,9 @@ class CloudflareSession(_CurlFetch, requests.Session):
         if isinstance(html, _Snapshot):
             resp.archive_url = html.archive_url
             resp.archive_timestamp = html.archive_timestamp
+            resp.headers[_ARCHIVE_URL_HEADER] = html.archive_url
+            if html.archive_timestamp:
+                resp.headers[_ARCHIVE_TIMESTAMP_HEADER] = html.archive_timestamp
         return resp
 
     def request(self, method: str, url: str, *, private: bool = False,
@@ -450,5 +462,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
             if is_get and not secret and self._do_wayback_fallback():
                 resp = self._via_wayback(full, proxies)
                 if resp is not None:
+                    LOG.warning("the live request failed, so an archived page answers "
+                                "for %s", redact_url_secrets(full, self.secret_names))
                     return resp
             raise

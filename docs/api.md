@@ -134,8 +134,16 @@ Always a real `requests.Response`:
 
 Each reply has `archive_url` and `archive_timestamp`. On a copy from the Wayback
 Machine they are the address of the snapshot and its date, `YYYYMMDDhhmmss`. On
-a live reply both are `None`. A pickled `Response` has no `archive_url`, so read
-it with `getattr(resp, "archive_url", None)` there.
+a live reply both are `None`.
+
+A pickled or copied `Response` loses these attributes and keeps its headers. An
+archived reply has the same two values in `X-Unblock-Archive-Url` and
+`X-Unblock-Archive-Timestamp`. A live reply never has these headers, also when
+the site sends them. So `resp.headers.get("X-Unblock-Archive-Url")` names the
+copy in each form of the reply.
+
+When the fallback gives an archived page in place of the live one, the session
+logs a warning.
 
 ### Proxies
 

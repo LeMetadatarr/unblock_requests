@@ -125,7 +125,8 @@ default:
 - `wayback`: archive.org calls use a 30-second timeout, or `wayback_timeout`. A
   lookup makes up to four calls, three forms of the address and the snapshot,
   and one more after a failed https call. With the default it can therefore take
-  150 seconds after the live attempt. The calls use https. When a call over
+  about 150 seconds after the live attempt, and more when the archive answers
+  slowly. The calls use https. When a call over
   https fails for any reason but an error status, the same call goes over plain
   http, the last try. A network that blocks https to the archive therefore sends
   the page address in clear text. The rest of that lookup uses plain http only,
