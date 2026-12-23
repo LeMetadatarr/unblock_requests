@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import html
+import io
 import ipaddress
 import json
 import logging
@@ -349,6 +350,9 @@ def is_blocked(text: str) -> bool:
     return bool(captcha or incapsula) and len(_visible_text(text, _ALMOST_EMPTY)) < _ALMOST_EMPTY
 
 
+_PEEK = 32768  # block pages are smaller than this
+
+
 def _html(resp: Response) -> bool:
     """An HTML reply, or one with no content type: the only kind a block page comes as."""
     content_type = resp.headers.get("Content-Type", "").lower()
@@ -356,14 +360,23 @@ def _html(resp: Response) -> bool:
 
 
 def _block_page(resp: Response) -> bool:
-    """A challenge or block page instead of the reply. A streamed body that the
-    caller has not read is judged by its headers alone, so it is never read here."""
+    """A challenge or block page instead of the reply. Of a streamed curl_cffi
+    body only the first bytes are looked at, and they stay unread; a streamed
+    requests body is judged by its headers alone."""
     if resp.headers.get("cf-mitigated", "").lower() == "challenge":
         return True
-    if not _html(resp) or (resp.raw is not None and not resp._content_consumed):
+    if not _html(resp):
         return False
-    text = resp.text
-    if is_challenge(text) or is_blocked(text):
+    whole = True
+    if isinstance(resp.raw, _CurlBody) and not resp._content_consumed:
+        head, whole = resp.raw.peek(_PEEK)
+        text = head.decode(resp.encoding or "utf-8", "replace")
+    elif resp.raw is not None and not resp._content_consumed:
+        return False
+    else:
+        text = resp.text
+    # the start of a long page looks empty, so is_blocked needs the whole page
+    if is_challenge(text) or (whole and is_blocked(text)):
         return True
     # a refusing status is the second sign that the words need
     return resp.status_code in (403, 429, 503) and (_challenge_words(text) or _block_words(text))
@@ -395,6 +408,56 @@ def _url_variants(url: str):
         if candidate not in seen:
             seen.add(candidate)
             yield candidate
+
+
+class _CurlBody(io.RawIOBase):
+    """``raw`` of a streamed curl_cffi reply. libcurl has already undone the
+    ``Content-Encoding``, so these are the decoded bytes."""
+
+    decode_content = True
+
+    def __init__(self, reply: Any) -> None:
+        self._reply = reply
+        self._chunks = reply.iter_content()
+        self._held = b""
+
+    def _next(self) -> bytes | None:
+        try:
+            return next(self._chunks, None)
+        except Exception as error:  # as requests reports a cut or stalled body
+            raise requests.ConnectionError(str(error)) from None
+
+    def peek(self, size: int) -> tuple[bytes, bool]:
+        """The first bytes, and whether they are the whole body. They stay unread."""
+        while len(self._held) < size:
+            chunk = self._next()
+            if chunk is None:
+                return self._held, True
+            self._held += chunk
+        return self._held, False
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        while not self._held:
+            chunk = self._next()
+            if chunk is None:
+                self._reply.close()
+                return 0
+            self._held = chunk
+        size = min(len(buffer), len(self._held))
+        buffer[:size], self._held = self._held[:size], self._held[size:]
+        return size
+
+    def stream(self, amt: int | None = None, decode_content: bool | None = None):
+        """As urllib3: ``iter_content`` gets each block when it arrives."""
+        while data := self.read(amt or 65536):
+            yield data
+
+    def close(self) -> None:
+        self._reply.close()
+        super().close()
 
 
 def _make_response(url: str, *, content: bytes, status: int = 200,
@@ -798,6 +861,9 @@ class CloudflareSession(requests.Session):
         allowed = {"params", "data", "json", "headers", "cookies", "timeout",
                    "allow_redirects"}
         send = {k: v for k, v in kwargs.items() if k in allowed}
+        stream = kwargs.get("stream")
+        if self.stream if stream is None else stream:
+            send["stream"] = True
         per_request = kwargs.get("proxies") or {}
         full = _full_url(url, send.get("params"))
         proxies = self.merge_environment_settings(
@@ -809,9 +875,14 @@ class CloudflareSession(requests.Session):
         else:
             # an empty proxy keeps libcurl from reading the environment itself
             cr = self._curl_request(method, url, "", **send)
-        return _make_response(
-            getattr(cr, "url", url), content=cr.content, status=cr.status_code,
-            headers=dict(cr.headers), reason=getattr(cr, "reason", "") or "OK")
+        resp = _make_response(
+            getattr(cr, "url", url), content=b"" if "stream" in send else cr.content,
+            status=cr.status_code, headers=dict(cr.headers),
+            reason=getattr(cr, "reason", "") or "OK")
+        if "stream" in send:
+            resp._content, resp._content_consumed = False, False
+            resp.raw = _CurlBody(cr)
+        return resp
 
     def _curl_request(self, method: str, url: str, proxy: str, **kwargs) -> Any:
         """One curl_cffi request. An empty *proxy* means a direct connection."""
@@ -868,6 +939,8 @@ class CloudflareSession(requests.Session):
                 drop += ["Content-Length", "Content-Type", "Transfer-Encoding"]
             if self.should_strip_auth(url, target):
                 drop.append("Authorization")
+            if "stream" in send:
+                cr.close()
             headers = CaseInsensitiveDict(send.get("headers") or {})
             for name in drop:
                 headers.pop(name, None)
@@ -974,7 +1047,11 @@ class CloudflareSession(requests.Session):
         try:
             full = _full_url(url, kwargs.get("params"))
             secret = private or self._carries_secret(full, kwargs)
-            return self._dispatch(method, url, secret, **kwargs)
+            resp = self._dispatch(method, url, secret, **kwargs)
+            stream = kwargs.get("stream")
+            if (self.stream if stream is None else stream) and resp.raw is None:
+                resp.raw = io.BytesIO(resp.content)  # a solver or archive page
+            return resp
         except Exception as exc:
             _scrub(exc, self.secret_names, private, secret)
             raise
@@ -1028,10 +1105,12 @@ class CloudflareSession(requests.Session):
                         solved = self._via_flaresolverr(
                             full, proxy=self._proxy_for_either_scheme(full, proxies))
                         if not is_challenge(solved.text) and not is_blocked(solved.text):
+                            resp.close()
                             return solved
                     except Exception:
                         pass
                 if blocked:
+                    resp.close()
                     raise RuntimeError("bot challenge served")
             # rate-limited → optionally retry through rotating proxies (opt-in)
             # a proxy of the caller is never swapped for a rotated one

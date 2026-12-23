@@ -113,11 +113,18 @@ Always a real `requests.Response`:
 - `requests` and `curl_cffi` modes return the genuine live response.
   curl_cffi results are copied into a `requests.Response`: `.content`,
   `.status_code`, `.headers`, `.url`.
+- With `stream=True` (or `session.stream`), a `curl_cffi` response reads the
+  body as it arrives: `iter_content`, `iter_lines`, `raw`, `close` and the
+  `with` block work as in `requests`. `raw` gives bytes with the
+  `Content-Encoding` already removed. A body that stops early raises
+  `requests.ConnectionError`. To find a block page, the session looks at the
+  first 32 KiB of an HTML reply; these bytes stay in the response.
 - `wayback`, `flaresolverr`, and `browserless` modes return a response
   synthesized from the fetched HTML: `status_code=200` (FlareSolverr does not
   report the status of the page, so a missing page also reads as 200), `.text`/`.content`
-  set, and `.json()`/`.raise_for_status()` work. These modes do not support
-  `stream=`, adapters, or connection pooling; see
+  set, and `.json()`/`.raise_for_status()` work. The page is whole in memory,
+  also with `stream=True`; `raw` then reads that page. These modes do not support
+  adapters or connection pooling; see
   [advanced.md](advanced.md).
 
 ### Proxies

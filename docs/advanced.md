@@ -87,8 +87,8 @@ if is_challenge(r.text) or is_blocked(r.text):
 real object with real `.text`, `.content`, `.json()`, and
 `.raise_for_status()`, but the bytes did not come through urllib3, so:
 
-- `stream=True`, response iteration, and custom `HTTPAdapter`/`mount()` do not
-  apply.
+- With `stream=True` the page is still whole in memory. Custom
+  `HTTPAdapter`/`mount()` do not apply.
 - Redirects and history are not populated. FlareSolverr followed them in
   browser, and the archive is a single capture.
 - Cookies are not persisted from these fetches.
