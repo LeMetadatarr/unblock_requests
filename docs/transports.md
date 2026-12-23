@@ -87,6 +87,9 @@ Notes:
 
 - This mode supports GET only. The request hits FlareSolverr's `request.get`.
   Non-GET methods use the normal live path.
+- A solved page that is still a challenge or block page raises
+  `RuntimeError("bot challenge served")`, after the fallbacks that are on. See
+  [advanced.md](advanced.md).
 - The `maxTimeout` is `flaresolverr_timeout_ms`. The HTTP call waits a bit
   longer than that.
 - Proxies are forwarded to the browser. See [proxies.md](proxies.md).

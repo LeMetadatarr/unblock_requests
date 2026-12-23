@@ -94,7 +94,8 @@ export UNBLOCK_REQUESTS_PROXY_RETRIES=5    # proxied requests to make (default 5
 ```
 
 When a request comes back `429`, the session retries it through an
-`anon_requests` `RotatingProxySession`, and returns the first non-429 response.
+`anon_requests` `RotatingProxySession` of free public SOCKS5 proxies, and returns the first non-429
+response.
 If no attempt succeeds, the session returns the original `429` unchanged. Other
 replies do not use the proxy pool. A request that already has a proxy
 is not retried this way (see [proxies.md](proxies.md)). The session reads

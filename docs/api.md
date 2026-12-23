@@ -185,7 +185,9 @@ or when its text holds one.
    `<PREFIX>_BROWSERLESS_URL`).
 5. Otherwise `curl_cffi`.
 
-An invalid `mode` argument raises `ValueError`.
+An invalid `mode` argument raises `ValueError`. An invalid `<PREFIX>_TRANSPORT` value does not:
+the request goes out with plain `requests`, and a warning names the variable, the value and the
+valid modes. With `ip_family`, an invalid value raises `ValueError`.
 
 With the FlareSolverr fallback flag, a solver URL does not select `flaresolverr` in step 3. With
 `ip_family`, only the direct modes can be used, and without a `mode` or `<PREFIX>_TRANSPORT` the

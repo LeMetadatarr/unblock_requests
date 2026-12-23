@@ -32,6 +32,8 @@ print(reply.status_code, "Example Domain" in reply.text)
 
 Start at [docs](docs/index.md). The [quickstart](docs/quickstart.md) has the first steps.
 
+You are responsible for the terms of the sites that you request.
+
 ## License
 
 Apache-2.0

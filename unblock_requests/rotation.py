@@ -36,6 +36,7 @@ def fetch(method: str, url: str, *, headers: dict, tries: int, send: dict) -> Re
     names why the retry could not start. Plain ``requests`` sessions
     are behind the proxies (no recursion back into CloudflareSession). *send* holds
     the keyword arguments of the request."""
+    from unblock_requests.session import _own_session  # session imports this module
     try:
         from anon_requests import ProxyType, RotatingProxySession
     except ImportError as error:
@@ -44,7 +45,7 @@ def fetch(method: str, url: str, *, headers: dict, tries: int, send: dict) -> Re
         return None
     try:
         rps = RotatingProxySession(proxy_type=ProxyType.SOCKS5, validate=True,
-                                   session_factory=requests.Session)
+                                   session_factory=_own_session)
         rps.headers.update(headers)
     except (TypeError, AttributeError):  # before 1.0.2a1: no session_factory or headers
         LOG.warning("429 not retried through proxies: the installed anon_requests "
