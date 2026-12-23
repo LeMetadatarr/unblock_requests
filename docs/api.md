@@ -1,11 +1,18 @@
 # API reference
+<!-- agent-hint
+covers: arguments, environment variables, replies, helpers
+source: unblock_requests/session.py, unblock_requests/wayback.py, unblock_requests/detection.py
+generated: no
+verify: python ../.github/scripts/check_examples.py
+see: advanced.md
+-->
 
 Everything below is re-exported from the top-level `unblock_requests`
 package.
 
 ## `CloudflareSession` (alias `Session`)
 
-```python
+```py
 CloudflareSession(
     *,
     mode: str | None = None,
@@ -37,9 +44,9 @@ inherited: `.headers`, `.params`, `.cookies`, `.mount`,
 | Kwarg | Default | Meaning |
 |---|---|---|
 | `mode` | `None` | `"requests"` / `"curl_cffi"` / `"wayback"` / `"flaresolverr"` / `"browserless"`. `None` resolves from env, then auto. |
-| `flaresolverr_url` | `None` | FlareSolverr base URL. Setting it auto-selects `flaresolverr` mode. |
+| `flaresolverr_url` | `None` | FlareSolverr base URL. Setting it selects `flaresolverr` mode, except with the fallback flag. |
 | `flaresolverr_timeout_ms` | `None` (60000) | Per-request solve budget, passed as FlareSolverr's `maxTimeout`. |
-| `browserless_url` | `None` | Browserless base URL. Setting it auto-selects `browserless` mode. |
+| `browserless_url` | `None` | Browserless base URL. Setting it selects `browserless` mode, when no solver URL selects `flaresolverr`. |
 | `browserless_timeout_ms` | `None` (60000) | Per-request render timeout. |
 | `wayback_fallback` | `None` | On a blocked live GET, fall back to the Wayback Machine. `None` reads the env flag. |
 | `wayback_timeout` | `None` (30) | Timeout in seconds of each request to the Wayback Machine. The `timeout` of a request does not change it. See [Timeouts](advanced.md#timeouts). |
@@ -93,7 +100,7 @@ A value can be public and still not belong in a log, such as a `client_id` that 
 site puts in its own pages. `secret_names` marks a request as carrying a
 credential, so such a request gets no archive copy. `masked_names` only masks:
 
-```python
+```py
 session = CloudflareSession(masked_names=("client_id",), wayback_fallback=True)
 ```
 
@@ -109,7 +116,7 @@ string in place of it raises `TypeError`.
 A value in a path has no name, such as the token of a private link.
 `masked_patterns` takes regular expressions, as strings or as compiled patterns:
 
-```python
+```py
 session = CloudflareSession(masked_patterns=(r"/s-[A-Za-z0-9]+",))
 ```
 
@@ -178,7 +185,11 @@ or when its text holds one.
    `<PREFIX>_BROWSERLESS_URL`).
 5. Otherwise `curl_cffi`.
 
-An invalid `mode` raises `ValueError`.
+An invalid `mode` argument raises `ValueError`.
+
+With the FlareSolverr fallback flag, a solver URL does not select `flaresolverr` in step 3. With
+`ip_family`, only the direct modes can be used, and without a `mode` or `<PREFIX>_TRANSPORT` the
+mode is `curl_cffi`.
 
 ### Environment variables
 
@@ -190,6 +201,7 @@ An invalid `mode` raises `ValueError`.
 | `<PREFIX>_FLARESOLVERR_FALLBACK` | `flaresolverr_fallback` (`1/true/yes/on`) |
 | `<PREFIX>_BROWSERLESS_URL` | `browserless_url` |
 | `<PREFIX>_BROWSERLESS_TIMEOUT` | `browserless_timeout_ms` (ms) |
+| `<PREFIX>_BROWSERLESS_WAIT` | the page event that `browserless` waits for (default `load`) |
 | `<PREFIX>_WAYBACK_FALLBACK` | `wayback_fallback` (`1/true/yes/on`) |
 | `<PREFIX>_PROXY_ON_429` | retry through rotating proxies (`anon_requests`) on HTTP 429 (`1/true/yes/on`) |
 | `<PREFIX>_PROXY_RETRIES` | proxied requests on a 429 (default 5). With `anon_requests` 1.0.2a1 or newer each one tries up to 10 proxies |
@@ -244,7 +256,7 @@ The latest Internet Archive snapshot of `url` as raw HTML, the unrewritten
 `id_` capture, or `None` if nothing is archived. It uses `get`, or plain `requests.get`,
 against archive.org, and tries scheme variants (`https`/`http`/scheme-less)
 because the archive index is scheme-sensitive.
-It asks over https. When a request over https fails, it sends the same request
+A URL or a header with a credential gives `None`, and nothing is sent. It asks over https. When a request over https fails, it sends the same request
 over plain http, and uses plain http for the rest of that lookup. An error status
 is an answer, not a failure.
 
@@ -279,4 +291,4 @@ from unblock_requests import (
 ```
 
 ---
-[← Advanced](advanced.md) · [Home](../README.md) · [Proxies →](proxies.md)
+[← Prev](advanced.md) · [Home](index.md) · [Next →](proxies.md)

@@ -1,6 +1,6 @@
 """Example 03 — read the Internet Archive (no infrastructure).
 
-Works from anywhere — archive.org is not Cloudflare-gated.
+Sends requests to archive.org only: for the copies of example.com and example.org.
 
 Run::
 
@@ -11,11 +11,11 @@ from unblock_requests import CloudflareSession, wayback_html
 
 def main() -> None:
     s = CloudflareSession(mode="wayback")
-    r = s.get("https://www.progarchives.com/artist.asp?id=1")
-    print("status:", r.status_code, "| GENESIS in text:", "GENESIS" in r.text)
+    r = s.get("https://example.com")
+    print("status:", r.status_code, "| Example Domain in text:", "Example Domain" in r.text)
 
     # The fetch helper is also usable standalone (returns str | None):
-    html = wayback_html("https://www.jazzmusicarchives.com/artist/miles-davis")
+    html = wayback_html("https://example.org")
     print("standalone wayback_html got", len(html or ""), "bytes")
 
 

@@ -1,11 +1,18 @@
 # Advanced
+<!-- agent-hint
+covers: recipes, block detection, limits, timeouts
+source: unblock_requests/detection.py, unblock_requests/session.py, unblock_requests/wayback.py
+generated: no
+verify: python ../.github/scripts/check_examples.py
+see: api.md
+-->
 
 ## Drop-in into code you do not own
 
 Anything typed for `requests.Session` accepts a `CloudflareSession` unchanged.
 That is the point of subclassing rather than wrapping:
 
-```python
+```py
 def scrape(session: requests.Session, url: str) -> str:
     return session.get(url).text          # third-party / your old code
 
@@ -13,20 +20,28 @@ from unblock_requests import CloudflareSession
 scrape(CloudflareSession(flaresolverr_url="http://host:8191"), url)
 ```
 
-You can even monkeypatch a module that does `import requests; requests.Session()`:
+You can also patch a module that does `import requests; requests.Session()`:
 
-```python
+```py
 import requests, unblock_requests
 requests.Session = unblock_requests.CloudflareSession   # nuclear option
 ```
 
-Prefer passing the session explicitly. The patch above is global.
+Prefer to pass the session. The patch is global, and it has a limit: the library makes its own
+`requests.Session()` for the archive requests and for the retries on a 429, so these become
+`CloudflareSession` objects too, with the `UNBLOCK_REQUESTS_` settings of the environment.
+
+- With `UNBLOCK_REQUESTS_TRANSPORT=wayback`, a request then does not return.
+- With `UNBLOCK_REQUESTS_FLARESOLVERR_URL` set without the fallback flag, the archive requests
+  go to the solver, and the archive fallback fails.
+
+Do not use the patch with these settings.
 
 ## Per-request and session-wide config
 
 Standard Session features work because `CloudflareSession` inherits them:
 
-```python
+```py
 s = CloudflareSession()
 s.headers.update({"Referer": "https://example.com"})     # session-wide
 s.get(url, params={"q": "x"}, timeout=20, cookies={"k": "v"})
@@ -74,7 +89,7 @@ On a live **GET**:
 
 Pre-check the body yourself if you need finer control:
 
-```python
+```py
 from unblock_requests import is_blocked, is_challenge
 r = s.get(url)
 if is_challenge(r.text) or is_blocked(r.text):
@@ -91,7 +106,8 @@ real object with real `.text`, `.content`, `.json()`, and
   `HTTPAdapter`/`mount()` do not apply.
 - Redirects and history are not populated. FlareSolverr followed them in
   browser, and the archive is a single capture.
-- Cookies are not persisted from these fetches.
+- Cookies are not kept from these fetches, except the Fastly pass `_fs_ch_*` that
+  `flaresolverr` gets (see [Transports](transports.md#fastly-challenges)).
 
 The `requests` mode is native and has none of these caveats.
 
@@ -137,9 +153,17 @@ default:
 
 The fetch helpers work without a Session:
 
+This example asks archive.org for the latest copy of example.com.
+
 ```python
 from unblock_requests import wayback_html
-html = wayback_html("https://www.progarchives.com/artist.asp?id=1")  # str | None
+
+html = wayback_html("https://example.com")  # str | None
+print("Example Domain" in html)
+```
+
+```text
+True
 ```
 
 ## Per-consumer env namespaces
@@ -147,7 +171,7 @@ html = wayback_html("https://www.progarchives.com/artist.asp?id=1")  # str | Non
 When several libraries embed `unblock_requests`, give each its own env prefix
 so their configuration does not collide:
 
-```python
+```py
 class _Transport(CloudflareSession):
     def __init__(self, **kw):
         super().__init__(env_prefix="PYPROGARCHIVES", **kw)
@@ -155,4 +179,4 @@ class _Transport(CloudflareSession):
 ```
 
 ---
-[← Composition](composition.md) · [Home](../README.md) · [API →](api.md)
+[← Prev](composition.md) · [Home](index.md) · [Next →](api.md)

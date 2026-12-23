@@ -1,4 +1,11 @@
 # Proxies
+<!-- agent-hint
+covers: proxy precedence, modes, browsers
+source: unblock_requests/session.py, unblock_requests/curl.py, unblock_requests/flaresolverr.py
+generated: no
+verify: python ../.github/scripts/check_examples.py
+see: composition.md
+-->
 
 `CloudflareSession` takes a proxy from the same places as `requests.Session`, and applies it in
 every mode. A request never goes directly to a site that a proxy applies to. These cases
@@ -105,4 +112,4 @@ The module function uses `requests.get`, so it reads the environment. The `get=`
 another function with the same signature, for example the `get` of your own session.
 
 ---
-[← API](api.md) · [Home](../README.md)
+[← Prev](api.md) · [Home](index.md)

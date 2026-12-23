@@ -1,5 +1,7 @@
 """Example — the four transports, all via the same requests.Session API.
 
+Sends a question to archive.org for example.com, then one GET for the copy.
+
 Run::
 
     python examples/01_modes.py
@@ -13,19 +15,18 @@ def main() -> None:
     # It is a real requests.Session.
     s = CloudflareSession(flaresolverr_url="http://localhost:8191")
     assert isinstance(s, requests.Session)
-    print("mode:", s._resolved_mode())
-    # r = s.get("https://www.progarchives.com/artist.asp?id=1")  # solved live
+    # r = s.get("https://example.com")  # through the solver
     # print(r.status_code, len(r.text))
 
     # Force the Internet Archive — no infra needed (stale data).
     archived = CloudflareSession(mode="wayback")
-    r = archived.get("https://www.progarchives.com/artist.asp?id=1")
-    print("wayback:", r.status_code, "GENESIS" in r.text)
+    r = archived.get("https://example.com")
+    print("wayback:", r.status_code, "Example Domain" in r.text)
 
     # Live first, archive on failure.
     resilient = CloudflareSession(flaresolverr_url="http://localhost:8191",
                                   wayback_fallback=True)
-    print("resilient mode:", resilient._resolved_mode())
+    print("live first, then archive:", resilient.wayback_fallback)
 
 
 if __name__ == "__main__":
