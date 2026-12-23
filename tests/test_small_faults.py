@@ -81,6 +81,10 @@ ARCHIVE = {"archived_snapshots": {"closest": {
     "available": True, "url": "http://web.archive.org/web/20250101000000/https://site.test/x"}}}
 
 
+class Loop(BaseException):
+    """Not an Exception, so that the library does not catch it."""
+
+
 @pytest.fixture
 def archive(monkeypatch):
     """The network: the site is down, the archive answers. Records each sender."""
@@ -91,9 +95,6 @@ def archive(monkeypatch):
             raise requests.ConnectionError("down")
         senders.append(request.url)
         return reply(json.dumps(ARCHIVE) if "/wayback/available" in request.url else "kept")
-
-    class Loop(BaseException):
-        pass
 
     real, depth = CloudflareSession._via_wayback, []
 
@@ -181,20 +182,15 @@ def test_a_stand_in_of_the_caller_catches_the_archive_requests(monkeypatch, arch
     assert len(seen) == 2 and not archive
 
 
-@pytest.mark.xfail(reason="unblock_requests#83", raises=RecursionError, strict=True)
+@pytest.mark.xfail(reason="unblock_requests#83", raises=Loop, strict=True)
 def test_a_patched_subclass_that_calls_the_base_in_wayback_mode(monkeypatch, archive):
-    depth = []
-
-    class Logging(CloudflareSession):
+    class Passing(CloudflareSession):
         def request(self, method, url, **kwargs):
-            depth.append(url)
-            if len(depth) > 2:
-                raise RecursionError("the archive request came back into the library")
             return super().request(method, url, **kwargs)
 
     monkeypatch.setenv("UNBLOCK_REQUESTS_TRANSPORT", "wayback")
     session = CloudflareSession()
-    monkeypatch.setattr(requests, "Session", Logging)
+    monkeypatch.setattr(requests, "Session", Passing)
     assert session.get(URL).text == "kept"
 
 
