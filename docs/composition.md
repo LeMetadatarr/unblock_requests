@@ -67,28 +67,17 @@ Neither library depends on the other. Use `unblock_requests` by itself for
 plain Cloudflare bypass, or `anon_requests` by itself for rotation with stock
 `requests`. The `session_factory` default is `requests.Session`.
 
-## Built-in: auto-rotate on rate limit (HTTP 429)
+## Rate limits (HTTP 429)
 
-You do not have to wire this composition yourself for the common case of rate
-limiting. `CloudflareSession` does it on demand. The behavior is **opt-in**
-through an environment variable (off by default; it needs the `[anon]`
-extra):
+The session does not retry a 429 and does not wait. In the `requests` and `curl_cffi` modes, and
+for methods other than GET in the solver and browser modes, you get the 429 response.
 
-```bash
-pip install unblock_requests[anon]
-export UNBLOCK_REQUESTS_PROXY_ON_429=1     # or <PREFIX>_PROXY_ON_429 per client
-export UNBLOCK_REQUESTS_PROXY_RETRIES=5    # rotated IPs to try (default 5)
-```
+A 429 that is also a challenge or block page is a block for a GET. The session then uses the
+FlareSolverr and Wayback fallbacks that are on. Without a result from them, it raises
+`RuntimeError`. See [Challenge detection](advanced.md#challenge-detection-and-the-fallback-contract).
 
-When a request comes back `429`, the session retries it through an
-`anon_requests` `RotatingProxySession`, using a new source IP per attempt, and
-returns the first non-429 response. If `anon_requests` is not installed, or
-every proxy is also limited, the session returns the original `429` unchanged,
-so enabling this can only help. Normal, non-429 traffic never touches the
-proxy pool, so there is no speed cost on the common path. A request that already has a proxy
-is not retried this way (see [proxies.md](proxies.md)). The session reads
-`<PREFIX>_PROXY_ON_429` and `<PREFIX>_PROXY_RETRIES` from its own
-`env_prefix`, so each `clients/` scraper can be toggled independently.
+To change the source IP, pass the session to `anon_requests` as above, or set your own proxies
+(see [proxies.md](proxies.md)).
 
 ---
 [← Transports](transports.md) · [Home](../README.md) · [Advanced →](advanced.md)
