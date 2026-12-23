@@ -1,6 +1,7 @@
 """An archived reply says so, and the archive has its own timeout."""
 import copy
 import json
+import logging
 import pickle
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -22,6 +23,13 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path.startswith(("/moved", "/forged")):
+            self.send_response(302 if self.path.startswith("/moved") else 200)
+            self.send_header("Location", "/forged")
+            self.send_header("X-Unblock-Archive-Url", "forged")
+            self.send_header("x-unblock-archive-timestamp", "forged")
+            self.end_headers()
+            return
         root = f"http://127.0.0.1:{self.server.server_port}"
         if self.path.startswith("/available"):
             closest = {"available": True, "url": f"{root}/web/{STAMP}/{root}/page"}
@@ -107,3 +115,48 @@ def test_the_page_of_wayback_html_can_be_copied(root, again):
     copied = again(page)
     assert (copied, copied.archive_url, copied.archive_timestamp) == (
         "page", page.archive_url, STAMP)
+
+
+def named(response):
+    return (response.headers.get("X-Unblock-Archive-Url"),
+            response.headers.get("X-Unblock-Archive-Timestamp"))
+
+
+@pytest.mark.parametrize("again", [
+    lambda reply: pickle.loads(pickle.dumps(reply)), copy.copy, copy.deepcopy],
+    ids=["pickle", "copy", "deepcopy"])
+def test_the_headers_name_the_copy_also_after_a_copy_of_the_reply(root, again):
+    reply = CloudflareSession(mode="wayback").get(f"{root}/page")
+    assert named(again(reply)) == snapshot(root)
+
+
+@pytest.mark.parametrize("mode", ["requests", "curl_cffi"])
+def test_a_site_cannot_forge_the_headers_of_a_copy(root, mode):
+    reply = CloudflareSession(mode=mode).get(f"{root}/forged")
+    assert named(reply) == (None, None)
+
+
+def test_each_reply_of_a_redirect_has_the_marks(root):
+    s = CloudflareSession(mode="requests")
+    for reply in (s.get(f"{root}/moved"),
+                  s.send(s.prepare_request(requests.Request("GET", f"{root}/moved")))):
+        assert [r.status_code for r in reply.history] == [302]
+        for one in (*reply.history, reply):
+            assert (marks(one), named(one)) == ((None, None), (None, None))
+
+
+def test_the_fallback_warns_once_and_without_the_token(root, caplog):
+    s = CloudflareSession(mode="requests", wayback_fallback=True)
+    with caplog.at_level(logging.WARNING):
+        s.get(f"{root}/blocked/Zq8xK2mN7pL4vR9tB3wY6cH1")
+        s.get(f"{root}/page")
+    said = [r.getMessage() for r in caplog.records if "archived" in r.getMessage()]
+    assert said == [f"the live request failed, so an archived page answers for "
+                    f"{root}/blocked/***"]
+
+
+@pytest.mark.parametrize("mode", ["wayback", "requests"])
+def test_no_fallback_warning_without_a_fallback(root, mode, caplog):
+    with caplog.at_level(logging.WARNING):
+        CloudflareSession(mode=mode).get(f"{root}/page")
+    assert not [r for r in caplog.records if "archived" in r.getMessage()]
