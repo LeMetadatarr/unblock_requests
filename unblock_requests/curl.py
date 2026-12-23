@@ -19,7 +19,7 @@ from requests.structures import CaseInsensitiveDict
 from requests.utils import get_netrc_auth, requote_uri, resolve_proxies, select_proxy
 
 from unblock_requests.base import LOG, SessionJar, _full_url, _make_response, _with_scheme
-from unblock_requests.credentials import redact_url_secrets
+from unblock_requests.credentials import is_secret_name, redact_url_secrets
 from unblock_requests.curl_errors import as_requests
 
 
@@ -322,9 +322,11 @@ class _CurlFetch:
                 request=self._request_of(method, url, kwargs)) from error
 
     def _request_of(self, method: str, url: str, sent: dict):
-        """The request of an error, without its body."""
-        headers = {**self.headers, **(sent.get("headers") or {})}
-        headers = {k: v for k, v in headers.items() if v is not None}
+        """The request of an error: the headers that were sent, without those
+        that hold a credential, and no body."""
+        headers = {k: v for k, v in (sent.get("headers") or {}).items() if v is not None
+                   and k.lower() not in ("authorization", "cookie", "proxy-authorization")
+                   and not is_secret_name(k, self.secret_names)}
         try:
             return requests.Request(method.upper(), url, headers=headers,
                                     params=sent.get("params")).prepare()

@@ -21,14 +21,17 @@ _classes: dict = {}
 
 
 class _Translated:
-    def __init__(self, msg, code, response, request) -> None:
+    def __init__(self, msg="", code=0, response=None, *, request=None) -> None:
         # not super(): the two families disagree on the arguments
         OSError.__init__(self, msg)
+        if request is None:
+            request = getattr(response, "request", None)
         self.code, self.response, self.request = code, response, request
 
     def __reduce__(self):
-        kinds, original = type(self)._parts
-        return _rebuild, (kinds, original, self.args), self.__dict__
+        cls = type(self)  # a class made here is made again; a subclass is named
+        key = cls._parts if _classes.get(cls._parts) is cls else cls
+        return _rebuild, (key, self.args), self.__dict__
 
 
 def _class(kinds: tuple, original: type) -> type:
@@ -39,8 +42,8 @@ def _class(kinds: tuple, original: type) -> type:
     return cls
 
 
-def _rebuild(kinds: tuple, original: type, args: tuple) -> BaseException:
-    cls = _class(kinds, original)
+def _rebuild(key: tuple | type, args: tuple) -> BaseException:
+    cls = _class(*key) if isinstance(key, tuple) else key
     error = cls.__new__(cls)
     OSError.__init__(error, *args)
     return error
@@ -54,10 +57,12 @@ def as_requests(error: Exception, *, message: str, proxy: str = "", body: bool =
     kind = _KINDS.get(code, E.RequestException)
     if code == 56 and "CONNECT" in message or code == 7 and proxy:
         kind = E.ProxyError
+    elif code == 27 and "URL rejected" in message:
+        kind = E.InvalidURL
     elif code == 28 and any(phase in message for phase in _CONNECT_PHASE):
         kind = E.ConnectTimeout
     kinds = (kind,)
     # a broken body has always been a ConnectionError here, and stays one
     if body and not issubclass(kind, E.ConnectionError):
         kinds = (E.ConnectionError,) if kind is E.RequestException else (kind, E.ConnectionError)
-    return _class(kinds, type(error))(message, code, response, request)
+    return _class(kinds, type(error))(message, code, response, request=request)
