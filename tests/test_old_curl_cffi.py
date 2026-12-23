@@ -73,3 +73,12 @@ def test_a_release_that_leaks_credentials_is_not_used(server, monkeypatch, caplo
     assert "sec-ch-ua" not in seen[0]
     (warning,) = _warnings(caplog)
     assert "0.9.0" in warning
+
+
+def test_the_fallback_is_said_once_for_a_session(server, monkeypatch, caplog):
+    url, seen = server
+    monkeypatch.setattr(curl_cffi, "__version__", "0.8.0b7")
+    session = CloudflareSession(mode="curl_cffi")
+    for _ in range(3):
+        session.get(url, timeout=5)
+    assert len(seen) == 3 and len(_warnings(caplog)) == 1
