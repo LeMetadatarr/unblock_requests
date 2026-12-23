@@ -2,16 +2,18 @@
 import io
 import ipaddress
 import time
+from http.cookiejar import CookieJar, parse_ns_headers
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 from urllib.request import getproxies
 
 import requests
+from requests.cookies import cookiejar_from_dict
 from requests.models import Response
 from requests.structures import CaseInsensitiveDict
 from requests.utils import requote_uri, resolve_proxies, select_proxy
 
-from unblock_requests.base import _full_url, _make_response
+from unblock_requests.base import SessionJar, _full_url, _make_response
 from unblock_requests.credentials import redact_url_secrets
 from unblock_requests.curl_errors import as_requests
 
@@ -71,11 +73,41 @@ class _CurlBody(io.RawIOBase):
         super().close()
 
 
+def _set_cookies(reply: Any) -> list:
+    """The ``Set-Cookie`` headers of *reply*, each as a list of pairs."""
+    if "set-cookie" not in reply.headers:
+        return []
+    return parse_ns_headers(reply.headers.get_list("set-cookie"))
+
+
+def _without_replaced(cookies: Any, reply: Any, url: str, target: str) -> Any:
+    """``cookies=`` for the next hop, without the names that *reply* set for it."""
+    from curl_cffi.requests import Cookies  # type: ignore[import]
+    from unblock_requests.curl_cookies import covers
+    here, there = urlsplit(url), urlsplit(target)
+    names = set()
+    for pairs in _set_cookies(reply):
+        attributes = dict(pairs[1:])
+        path = attributes.get("path") or here.path.rpartition("/")[0] or "/"
+        if covers(attributes.get("domain") or here.hostname, there.hostname) \
+                and f"{there.path or '/'}/".startswith(f"{path.rstrip('/')}/"):
+            names.add(pairs[0][0])
+    if not names:
+        return cookies
+    kept = Cookies()
+    kept.update(cookies)  # a copy: the jar of the caller stays
+    for name in names:
+        kept.delete(name)
+    return kept
+
+
 class _CurlFetch:
     """The curl_cffi mode of :class:`~unblock_requests.CloudflareSession`."""
 
     def _curl_session(self):
-        if self._curl is None:
+        with self._curl_lock:
+            if self._curl is not None:
+                return self._curl
             from curl_cffi import requests as cffi  # type: ignore[import]
             from curl_cffi.const import CurlIpResolve, CurlOpt  # type: ignore[import]
             options = dict(self.curl_options or {})
@@ -92,9 +124,12 @@ class _CurlFetch:
             # NO_PROXY is applied by the requests rules in _via_curl, so libcurl's
             # own reading of it must not drop a proxy chosen there
             options.setdefault(CurlOpt.NOPROXY, "")
-            self._curl = cffi.Session(impersonate=self.impersonate, curl_options=options)
-            self._curl.headers.update(self.headers)
-        return self._curl
+            from unblock_requests.curl_cookies import SessionCookies
+            curl = cffi.Session(impersonate=self.impersonate, curl_options=options)
+            curl._cookies = SessionCookies(self)  # the setter would copy the jar
+            curl.headers.update(self.headers)
+            self._curl = curl  # last: another thread uses it at once
+            return curl
 
     def _refuse_mapped_literal(self, url: str) -> None:
         """libcurl cannot make an IPv6 socket v6-only, so a v4-mapped literal
@@ -139,10 +174,18 @@ class _CurlFetch:
             resp.raw = _CurlBody(cr)
         return resp
 
-    def _curl_request(self, method: str, url: str, proxy: str, **kwargs) -> Any:
-        """One curl_cffi request. An empty *proxy* means a direct connection."""
+    def _curl_request(self, method: str, url: str, proxy: str, *, foreign: bool = False,
+                      **kwargs) -> Any:
+        """One curl_cffi request. An empty *proxy* means a direct connection.
+        *foreign* marks a redirect to another host than the first."""
+        if not isinstance(self.cookies, CookieJar):
+            self.cookies = cookiejar_from_dict(self.cookies, SessionJar())
+        self._hop.foreign, self._hop.sent, self._hop.added = foreign, {}, []
         try:
-            return self._curl_session().request(method, url, proxies={"all": proxy}, **kwargs)
+            reply = self._curl_session().request(method, url, proxies={"all": proxy}, **kwargs)
+            if self._hop.added and kwargs.get("cookies"):
+                self._forget_request_cookies(reply, kwargs["cookies"])
+            return reply
         except Exception as error:
             secret = proxy.split("://")[-1].rpartition("@")[0]
             if secret:  # libcurl quotes a proxy URL that it cannot use
@@ -177,11 +220,22 @@ class _CurlFetch:
         return _make_response(reply.url, content=reply.content, status=reply.status_code,
                               headers=dict(reply.headers), reason=reply.reason or "")
 
+    def _forget_request_cookies(self, reply: Any, given: Any) -> None:
+        """curl_cffi before 0.16 writes ``cookies=`` into the jar. Drop them,
+        except where the reply set the name itself."""
+        from curl_cffi.requests import Cookies  # type: ignore[import]
+        sent = {(c.name, c.value) for c in Cookies(given).jar}
+        named = {pairs[0][0] for pairs in _set_cookies(reply)}
+        for cookie in [c for c in self.cookies if (c.domain, c.path, c.name) in self._hop.added]:
+            if (cookie.name, cookie.value) in sent and cookie.name not in named:
+                self.cookies.clear(cookie.domain, cookie.path, cookie.name)
+
     def _follow_through_proxies(self, method: str, url: str, proxies: dict, send: dict) -> Any:
         """Send with curl_cffi, following redirects here: libcurl keeps one proxy
         for every hop, and requests chooses one for each hop."""
         follow = send.pop("allow_redirects", True)
         url = _full_url(url, send.pop("params", None))
+        first_host = urlsplit(url).hostname
         # as in libcurl, one time limit covers the whole chain of redirects
         timeout = send.pop("timeout", self._curl_session().timeout)
         total = sum(timeout) if isinstance(timeout, tuple) else timeout
@@ -203,7 +257,8 @@ class _CurlFetch:
             proxy = select_proxy(url, proxies) or ""
             if not proxy and self._anon_guarded:
                 raise requests.exceptions.ProxyError(f"no proxy for {url}: nothing was sent")
-            cr = self._curl_request(method, url, proxy, allow_redirects=False, **send)
+            cr = self._curl_request(method, url, proxy, allow_redirects=False,
+                                    foreign=urlsplit(url).hostname != first_host, **send)
             location = cr.headers.get("location")
             if not (follow and location and cr.status_code in (301, 302, 303, 307, 308)):
                 return cr
@@ -231,6 +286,10 @@ class _CurlFetch:
                     headers[name] = None  # no value: the session's header is not sent
             if urlsplit(target).hostname != urlsplit(url).hostname:
                 send.pop("cookies", None)
+                if CaseInsensitiveDict({**self.headers, **headers}).get("Host"):
+                    headers["Host"] = urlsplit(target).netloc.rpartition("@")[2]
+            elif send.get("cookies"):
+                send["cookies"] = _without_replaced(send["cookies"], cr, url, target)
             send["headers"] = dict(headers)
             url = target
         raise requests.TooManyRedirects(f"Exceeded {self.max_redirects} redirects.")
