@@ -16,6 +16,7 @@ from unblock_requests import (
     CloudflareSession,
     is_blocked,
     is_challenge,
+    wayback_html,
     wayback_raw_url,
 )
 from unblock_requests.base import _full_url, _make_response
@@ -23,6 +24,23 @@ from unblock_requests.flaresolverr import _flaresolverr_extract
 from unblock_requests.wayback import _url_variants
 
 FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def test_both_archive_fetches_use_https():
+    asked = []
+
+    def get(url, **kwargs):
+        asked.append(url)
+        snapshot = {"available": True,
+                    "url": "http://web.archive.org/web/2020/http://a.example/"}
+        return SimpleNamespace(
+            json=lambda: {"archived_snapshots": {"closest": snapshot}},
+            text="page", raise_for_status=lambda: None)
+
+    assert wayback_html("http://a.example/", get=get) == "page"
+    assert asked == [
+        "https://archive.org/wayback/available",
+        "https://web.archive.org/web/2020id_/http://a.example/"]
 
 
 def test_is_a_requests_session():
