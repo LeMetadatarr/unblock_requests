@@ -609,7 +609,8 @@ def test_a_cloudflare_page_is_not_solved_twice(monkeypatch):
     solver = _Solver()
     monkeypatch.setattr(requests, "post", solver.post)
     monkeypatch.setattr(sys.modules[__name__], "_FASTLY", "<title>Just a moment...</title>")
-    CloudflareSession(mode="flaresolverr", flaresolverr_url="http://x:8191").get("https://example.com/")
+    with pytest.raises(RuntimeError, match="bot challenge served"):
+        CloudflareSession(mode="flaresolverr", flaresolverr_url="http://x:8191").get("https://example.com/")
     assert len(solver.payloads) == 1
 
 
