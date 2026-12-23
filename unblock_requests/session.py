@@ -19,7 +19,7 @@ from unblock_requests.ip_family import _SOURCE_ADDRESSES, _FamilyAdapter
 from unblock_requests.wayback import wayback_html, wayback_raw_url  # noqa: F401
 
 # wayback_html reads the endpoint here, where callers patch it
-_WAYBACK_AVAILABLE_API = "http://archive.org/wayback/available"
+_WAYBACK_AVAILABLE_API = "https://archive.org/wayback/available"
 _VALID_MODES = {"requests", "curl_cffi", "wayback", "flaresolverr", "browserless"}
 
 _DIRECT_MODES = {"requests", "curl_cffi"}
