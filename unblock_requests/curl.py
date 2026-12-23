@@ -117,11 +117,7 @@ class _CurlFetch:
             options.setdefault(CurlOpt.NOPROXY, "")
             from unblock_requests.curl_cookies import SessionCookies
             self._curl = cffi.Session(impersonate=self.impersonate, curl_options=options)
-            jar = SessionCookies(self)
-            # not the `cookies` setter, which copies the jar. Releases before 0.8
-            # have no setter and keep the jar in the plain attribute `cookies`
-            self._curl._cookies = jar
-            vars(self._curl)["cookies"] = jar
+            self._curl._cookies = SessionCookies(self)  # the setter would copy the jar
             self._curl.headers.update(self.headers)
         return self._curl
 
