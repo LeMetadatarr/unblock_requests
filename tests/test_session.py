@@ -58,26 +58,54 @@ def _failing_https(asked, error, wait=0.0):
     return get
 
 
-@pytest.mark.parametrize("error", [requests.ConnectionError(), requests.exceptions.SSLError(),
-                                   requests.exceptions.ProxyError()])
+HTTPS_ASK = "https://archive.org/wayback/available"
+HTTP_ASK = "http://archive.org/wayback/available"
+HTTP_PAGE = "http://web.archive.org/web/2020id_/http://a.example/"
+
+
+@pytest.mark.parametrize("error", [
+    requests.ConnectionError(), requests.exceptions.SSLError(),
+    requests.exceptions.ProxyError(), requests.exceptions.ConnectTimeout()])
 def test_http_is_the_last_try_when_https_cannot_connect(error, caplog):
     asked = []
     assert wayback_html("http://a.example/", get=_failing_https(asked, error)) == "page"
-    assert asked == [
-        "https://archive.org/wayback/available",
-        "http://archive.org/wayback/available",
-        "https://web.archive.org/web/2020id_/http://a.example/",
-        "http://web.archive.org/web/2020id_/http://a.example/"]
+    # http worked, so the snapshot is read over http at once
+    assert asked == [HTTPS_ASK, HTTP_ASK, HTTP_PAGE]
     assert [r.getMessage() for r in caplog.records] == [
         f"archive.org is asked over plain http: https failed ({type(error).__name__})"]
 
 
+@pytest.mark.parametrize("timeout", [(5, 30), (5, None), None])
+def test_the_fallback_takes_each_shape_of_a_timeout(timeout):
+    asked = []
+    get = _failing_https(asked, requests.ConnectionError())
+    assert wayback_html("http://a.example/", get=get, timeout=timeout) == "page"
+    assert asked == [HTTPS_ASK, HTTP_ASK, HTTP_PAGE]
+
+
+def test_a_connect_timeout_that_used_up_the_time_still_tries_http():
+    asked = []
+    get = _failing_https(asked, requests.exceptions.ConnectTimeout(), wait=0.06)
+    assert wayback_html("http://a.example/", get=get, timeout=0.05) == "page"
+
+
+def test_a_dead_archive_is_asked_over_http_only_once():
+    asked = []
+
+    def get(url, **kwargs):
+        asked.append(url)
+        raise requests.exceptions.ConnectTimeout()
+
+    assert wayback_html("http://a.example/", get=get) is None
+    assert asked == [HTTPS_ASK, HTTP_ASK, HTTPS_ASK, HTTPS_ASK]
+
+
 @pytest.mark.parametrize("error, timeout, wait", [
-    (requests.exceptions.ConnectTimeout(), 30.0, 0.0),
     (requests.exceptions.ReadTimeout(), 30.0, 0.0),
     (requests.exceptions.ProxyError(), 0.05, 0.06),  # a timeout inside the proxy
+    (requests.ConnectionError(), (5, 0.05), 0.06),  # a read timeout in the body
 ])
-def test_a_timeout_over_https_is_not_tried_again(error, timeout, wait):
+def test_a_read_timeout_over_https_is_not_tried_again(error, timeout, wait):
     asked = []
     get = _failing_https(asked, error, wait)
     assert wayback_html("http://a.example/", get=get, timeout=timeout) is None
