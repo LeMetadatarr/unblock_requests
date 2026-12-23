@@ -41,7 +41,7 @@ def _warnings(caplog):
 
 def test_a_release_without_curlipresolve_keeps_the_browser_headers(server, monkeypatch, caplog):
     url, seen = server
-    monkeypatch.delattr("curl_cffi.const.CurlIpResolve")
+    monkeypatch.delattr("curl_cffi.const.CurlIpResolve", raising=False)  # absent before 0.11
     assert CloudflareSession(mode="curl_cffi").get(url, timeout=5).status_code == 200
     assert "sec-ch-ua" in seen[0]
     assert not _warnings(caplog)
