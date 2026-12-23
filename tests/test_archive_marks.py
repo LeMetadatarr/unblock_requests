@@ -1,5 +1,7 @@
 """An archived reply says so, and the archive has its own timeout."""
+import copy
 import json
+import pickle
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -7,7 +9,7 @@ import pytest
 import requests
 
 import unblock_requests.session as us
-from unblock_requests import CloudflareSession
+from unblock_requests import CloudflareSession, wayback_html
 from unblock_requests.base import _make_response
 
 STAMP = "20200102030405"
@@ -95,3 +97,13 @@ def test_the_archive_has_its_own_timeout(monkeypatch, kwargs, waited):
     reply = CloudflareSession(mode="wayback", **kwargs).get("http://a.example/", timeout=2)
     assert seen == [waited]
     assert marks(reply) == (None, None)  # a patched lookup names no snapshot
+
+
+@pytest.mark.parametrize("again", [
+    lambda page: pickle.loads(pickle.dumps(page)), copy.copy, copy.deepcopy],
+    ids=["pickle", "copy", "deepcopy"])
+def test_the_page_of_wayback_html_can_be_copied(root, again):
+    page = wayback_html(f"{root}/page")
+    copied = again(page)
+    assert (copied, copied.archive_url, copied.archive_timestamp) == (
+        "page", page.archive_url, STAMP)
