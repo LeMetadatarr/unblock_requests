@@ -78,7 +78,6 @@ def test_domain_and_path_pick_the_cookies(server, mode):
     session.cookies.set("here", "1", domain="127.0.0.1", path="/")
     session.cookies.set("there", "1", domain="other.invalid", path="/")
     session.cookies.set("deep", "1", domain="127.0.0.1", path="/a")
-    session.cookies.set("tls", "1", domain="127.0.0.1", path="/", secure=True)
     session.get(f"{server.url}/x", timeout=5)
     session.get(f"{server.url}/a/x", timeout=5, cookies={"once": "1"})
     assert _cookies(server) == [["here=1"], ["deep=1", "here=1", "once=1"]]

@@ -141,6 +141,16 @@ def test_the_jar_holds_each_cookie_once(server, session):
     assert [h.cookies for h in server.hits] == [["once=1", "sid=1"], ["sid=1"]]
 
 
+def test_secure_expired_and_other_cookies_are_not_sent(server, session):
+    """A name of ``RESOLVE``: libcurl sends a secure cookie over ``http`` to loopback."""
+    for name, kwargs in [("tls", {"secure": True}), ("old", {"expires": 1}),
+                         ("deep", {"path": "/a"}), ("other", {"domain": "evil.test"}),
+                         ("here", {})]:
+        session.cookies.set(name, "1", **{"domain": "bank.test", "path": "/", **kwargs})
+    session.get(server.url("bank.test"), timeout=5)
+    assert [h.cookies for h in server.hits] == [["here=1"]]
+
+
 @pytest.mark.parametrize("session", ["direct"], indirect=True)
 def test_authorization_returns_with_the_first_host(server, session):
     server.routes["bank.test/a"] = _to(server, "evil.test", "/b")
