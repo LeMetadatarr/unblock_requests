@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from json import dumps
 from pathlib import Path
 from threading import Thread
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -554,3 +555,19 @@ def _site():
     finally:
         server.shutdown()
         server.server_close()
+
+
+@pytest.mark.parametrize("reported,status", [(404, 404), (503, 503), (200, 200), (None, 200)])
+def test_flaresolverr_response_has_the_status_the_solver_reports(monkeypatch, reported, status):
+    solution = {"response": "<h1>page</h1>"}
+    if reported is not None:
+        solution["status"] = reported
+    reply = SimpleNamespace(raise_for_status=lambda: None,
+                            json=lambda: {"status": "ok", "solution": solution})
+    monkeypatch.setattr(requests, "post", lambda *args, **kwargs: reply)
+    response = CloudflareSession(flaresolverr_url="http://localhost:8191").get("https://example.org/x")
+
+    assert response.status_code == status
+    if status >= 400:
+        with pytest.raises(requests.HTTPError, match=str(status)):
+            response.raise_for_status()
