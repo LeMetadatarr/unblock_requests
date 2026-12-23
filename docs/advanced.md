@@ -93,8 +93,12 @@ real object with real `.text`, `.content`, `.json()`, and
   browser, and the archive is a single capture.
 - Cookies are not persisted from these fetches.
 
-The `requests` and `curl_cffi` modes are native and have none of these
-caveats.
+The `requests` mode is native and has none of these caveats.
+
+`curl_cffi`, the default mode, does not use `requests` adapters. An adapter that
+you mount, for example one with `Retry`, has no effect there, and the session
+logs one warning. `mode="requests"` uses the adapter, without the browser
+fingerprint.
 
 ## Timeouts
 
