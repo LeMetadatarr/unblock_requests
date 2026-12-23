@@ -141,6 +141,8 @@ The latest Internet Archive snapshot of `url` as raw HTML, the unrewritten
 `id_` capture, or `None` if nothing is archived. It uses `get`, or plain `requests.get`,
 against archive.org, and tries scheme variants (`https`/`http`/scheme-less)
 because the archive index is scheme-sensitive.
+It asks over https. When the https connection or TLS fails, it sends the same
+request over plain http. After a timeout it does not.
 
 ### `is_challenge(text) -> bool`
 
