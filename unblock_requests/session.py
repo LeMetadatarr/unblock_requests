@@ -1,6 +1,7 @@
 """The ``CloudflareSession`` drop-in, which chooses how to fetch each request."""
 import io
 import os
+import threading
 from http.cookiejar import CookieJar
 from typing import Any, Iterable
 
@@ -23,6 +24,15 @@ _WAYBACK_AVAILABLE_API = "http://archive.org/wayback/available"
 _VALID_MODES = {"requests", "curl_cffi", "wayback", "flaresolverr", "browserless"}
 
 _DIRECT_MODES = {"requests", "curl_cffi"}
+
+
+class _Hop(threading.local):
+    """The request of this thread, as the cookie jar of curl_cffi sees it."""
+
+    def __init__(self) -> None:
+        self.foreign = False  # a redirect has led to another host than the first
+        self.sent: dict = {}  # cookies without a domain that went out, name -> host
+        self.added: list = []  # keys that curl_cffi before 0.16 added to the jar
 
 
 def _truthy(value: str | None) -> bool:
@@ -132,6 +142,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
         self.timeout = timeout
         self.headers.update(_DEFAULT_HEADERS)
         self._curl: Any = None
+        self._hop = _Hop()
 
     #: ``anon_requests`` sets it on a session that must send nothing without a proxy
     _anon_guarded = False
@@ -278,7 +289,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
         return flaresolverr.fetch(
             url, endpoint=self._fs_url() or "http://localhost:8191",
             timeout_ms=self._fs_timeout(), proxy=proxy,
-            jar=self.cookies if self._curl is None else self._curl.cookies)
+            jar=self.cookies)
 
     def _via_browserless(self, url: str) -> Response:
         # "networkidle2" never settles on ad/CF-heavy pages and 408s; default to
