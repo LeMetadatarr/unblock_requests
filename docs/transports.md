@@ -84,7 +84,7 @@ Notes:
   `RuntimeError("bot challenge served")`, after the fallbacks that are on. See
   [advanced.md](advanced.md).
 - The `maxTimeout` is `flaresolverr_timeout_ms`. The HTTP call waits a bit
-  longer than that.
+  longer than that. A shorter `timeout` of the request or the session caps both.
 - Proxies are forwarded to the browser. See [proxies.md](proxies.md).
 
 ## `browserless`: render JS/SPA pages (live)

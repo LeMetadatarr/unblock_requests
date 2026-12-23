@@ -1,5 +1,5 @@
 """Retry a request through rotating proxies, with ``anon_requests``."""
-from typing import Mapping
+from typing import Callable, Mapping
 
 import requests
 from requests.models import Response
@@ -31,7 +31,8 @@ def keep_bodies(send: dict) -> None:
     send["files"] = kept
 
 
-def fetch(method: str, url: str, *, headers: dict, tries: int, send: dict) -> Response | None:
+def fetch(method: str, url: str, *, headers: dict, tries: int, send: dict,
+          session_factory: Callable[[], requests.Session]) -> Response | None:
     """The first reply that is not a 429, or ``None`` if there is none. A warning
     names why the retry could not start. Plain ``requests`` sessions
     are behind the proxies (no recursion back into CloudflareSession). *send* holds
@@ -44,7 +45,7 @@ def fetch(method: str, url: str, *, headers: dict, tries: int, send: dict) -> Re
         return None
     try:
         rps = RotatingProxySession(proxy_type=ProxyType.SOCKS5, validate=True,
-                                   session_factory=requests.Session)
+                                   session_factory=session_factory)
         rps.headers.update(headers)
     except (TypeError, AttributeError):  # before 1.0.2a1: no session_factory or headers
         LOG.warning("429 not retried through proxies: the installed anon_requests "

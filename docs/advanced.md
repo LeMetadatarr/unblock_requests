@@ -20,7 +20,11 @@ import requests, unblock_requests
 requests.Session = unblock_requests.CloudflareSession   # nuclear option
 ```
 
-Prefer passing the session explicitly. The patch above is global.
+Prefer passing the session explicitly. The patch above is global. For its own archive requests
+and 429 retries the library still asks `requests.Session`, so a class that you put there, such as
+a proxy or a mock, applies to them. When that gives a `CloudflareSession`, the library uses the
+original `requests.Session`. `anon_requests` asks `requests.Session` itself to check its proxies,
+so with `PROXY_ON_429` those checks use the patched class.
 
 ## Per-request and session-wide config
 
@@ -133,12 +137,17 @@ shortcuts, such as `get()` and `post()`. It also applies to redirects.
   In `requests` mode it limits the connect step and each read, not the whole
   transfer.
 
-The Wayback and solver fetches use their own timeouts, not the session
-default:
+A FlareSolverr solve, in `flaresolverr` mode or for a blocked page:
 
-- `flaresolverr` and `browserless`: the budget is `flaresolverr_timeout_ms` or
-  `browserless_timeout_ms` (default 60000). The HTTP POST to the service waits
-  for the budget plus 30 seconds. A non-GET request goes to the site directly
+- The budget is `flaresolverr_timeout_ms` (default 60000). Without a time limit of the request
+  or the session, the HTTP POST to the solver waits for the budget plus 30 seconds.
+- A time limit caps the budget and the wait, also the two solves of a Fastly page together.
+  Of a `(connect, read)` pair the read value is the cap. It never extends the budget.
+
+The Wayback and Browserless fetches use their own timeouts, not the time limit of the request:
+
+- `browserless`: the budget is `browserless_timeout_ms` (default 60000). The HTTP POST to the
+  service waits for the budget plus 30 seconds. A non-GET request goes to the site directly
   and uses the session default.
 - `wayback`: archive.org calls use a 30-second timeout, or `wayback_timeout`. A
   lookup makes up to four calls, three forms of the address and the snapshot,

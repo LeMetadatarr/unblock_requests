@@ -71,6 +71,21 @@ def _truthy(value: str | None) -> bool:
     return (value or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+# taken at import: a program can replace requests.Session with CloudflareSession
+_ORIGINAL_SESSION = requests.sessions.Session
+
+
+def _own_session() -> requests.Session:
+    """A session for a request of the library itself. ``requests.Session`` makes it,
+    so that a class of the caller, such as a proxy or a mock, still applies, unless
+    it makes a :class:`CloudflareSession`, which would call the library again."""
+    session = requests.Session()
+    if not isinstance(session, CloudflareSession):
+        return session
+    session.close()
+    return _ORIGINAL_SESSION()
+
+
 class CloudflareSession(_CurlFetch, requests.Session):
     """A :class:`requests.Session` that transparently bypasses Cloudflare.
 
@@ -118,8 +133,8 @@ class CloudflareSession(_CurlFetch, requests.Session):
                                  ``<PREFIX>_FLARESOLVERR_FALLBACK``.
         timeout:                 default ``timeout`` in seconds for
                                  ``request()``. A per-request ``timeout``
-                                 wins. ``send()`` and the wayback and solver
-                                 fetches do not use it.
+                                 wins, and caps a FlareSolverr solve. ``send()``
+                                 and the wayback fetches do not use it.
         secret_names:            more query parameter and header names that mark
                                  a request as carrying a credential. Such a
                                  request is never sent to the Wayback Machine or
@@ -209,6 +224,9 @@ class CloudflareSession(_CurlFetch, requests.Session):
         """The names whose values are masked in logs and errors."""
         return self.secret_names | self.masked_names
 
+    #: the wrong ``<PREFIX>_TRANSPORT`` value that was warned about
+    _bad_transport: str | None = None
+
     #: ``anon_requests`` sets it on a session that must send nothing without a proxy
     _anon_guarded = False
 
@@ -258,6 +276,12 @@ class CloudflareSession(_CurlFetch, requests.Session):
             return self.cf_mode
         env = self._env("TRANSPORT").lower()
         if env:
+            if env not in _VALID_MODES and env != self._bad_transport:
+                self._bad_transport = env
+                LOG.warning("%s_TRANSPORT is %r, which is not a mode (%s): the request goes out "
+                            "with requests", self.env_prefix,
+                            redact_url_secrets(self._env("TRANSPORT")),
+                            ", ".join(sorted(_VALID_MODES)))
             if self.ip_family and env not in _DIRECT_MODES:
                 raise ValueError(f"ip_family cannot be combined with transport {env!r}")
             return env
@@ -358,15 +382,17 @@ class CloudflareSession(_CurlFetch, requests.Session):
             tries = int(self._env("PROXY_RETRIES") or "5")
         except ValueError:
             tries = 5
-        return rotation.fetch(method, url, headers=self.headers, tries=tries, send=kwargs)
+        return rotation.fetch(method, url, headers=self.headers, tries=tries, send=kwargs,
+                              session_factory=_own_session)
 
     # -- the fetch ways; curl_cffi is in _CurlFetch -----------------------
 
-    def _via_flaresolverr(self, url: str, proxy: str | None = None) -> Response:
+    def _via_flaresolverr(self, url: str, proxy: str | None = None,
+                          timeout: Any = None) -> Response:
         return flaresolverr.fetch(
             url, endpoint=self._fs_url() or "http://localhost:8191",
             timeout_ms=self._fs_timeout(), proxy=proxy,
-            jar=self.cookies)
+            jar=self.cookies, timeout=timeout)
 
     def _via_browserless(self, url: str) -> Response:
         # "networkidle2" never settles on ad/CF-heavy pages and 408s; default to
@@ -423,7 +449,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
                      or self._proxy_for_either_scheme(url, proxies))
             verify = self.merge_environment_settings(
                 archive_url, {}, None, None, None)["verify"]
-            with requests.Session() as session:
+            with _own_session() as session:
                 session.trust_env = False  # the proxy choice is already made
                 return session.get(archive_url, verify=verify,
                                    proxies={"all": proxy} if proxy else None, **kwargs)
@@ -469,6 +495,8 @@ class CloudflareSession(_CurlFetch, requests.Session):
         full = _full_url(url, kwargs.get("params"))
         is_get = method.upper() == "GET"
         proxies = kwargs.get("proxies")
+        # only when there is one, so that an override without the argument still works
+        limit = {"timeout": kwargs["timeout"]} if kwargs.get("timeout") is not None else {}
 
         if mode == "browserless" and is_get and self._proxy_for_either_scheme(full, proxies):
             # its /content call has no proxy field, so the browser would go direct
@@ -489,7 +517,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
         try:
             if mode == "flaresolverr" and is_get:
                 resp = self._via_flaresolverr(
-                    full, proxy=self._proxy_for_either_scheme(full, proxies))
+                    full, proxy=self._proxy_for_either_scheme(full, proxies), **limit)
             elif mode == "browserless" and is_get:
                 resp = self._via_browserless(full)
             elif mode == "curl_cffi":
@@ -515,7 +543,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
                 if self._do_flaresolverr_fallback():
                     try:
                         solved = self._via_flaresolverr(
-                            full, proxy=self._proxy_for_either_scheme(full, proxies))
+                            full, proxy=self._proxy_for_either_scheme(full, proxies), **limit)
                         if not is_challenge(solved.text) and not is_blocked(solved.text):
                             resp.close()
                             return solved
