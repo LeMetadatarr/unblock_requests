@@ -38,7 +38,7 @@ inherited: `.headers`, `.params`, `.cookies`, `.mount`,
 |---|---|---|
 | `mode` | `None` | `"requests"` / `"curl_cffi"` / `"wayback"` / `"flaresolverr"` / `"browserless"`. `None` resolves from env, then auto. |
 | `flaresolverr_url` | `None` | FlareSolverr base URL. Setting it auto-selects `flaresolverr` mode. |
-| `flaresolverr_timeout_ms` | `None` (60000) | Per-request solve budget, passed as FlareSolverr's `maxTimeout`. A shorter `timeout=` of the request caps it. |
+| `flaresolverr_timeout_ms` | `None` (60000) | Per-request solve budget, passed as FlareSolverr's `maxTimeout`. |
 | `browserless_url` | `None` | Browserless base URL. Setting it auto-selects `browserless` mode. |
 | `browserless_timeout_ms` | `None` (60000) | Per-request render timeout. |
 | `wayback_fallback` | `None` | On a blocked live GET, fall back to the Wayback Machine. `None` reads the env flag. |
@@ -48,7 +48,7 @@ inherited: `.headers`, `.params`, `.cookies`, `.mount`,
 | `env_prefix` | `"UNBLOCK_REQUESTS"` | Namespace for env fallbacks. |
 | `curl_options` | `None` | `{CurlOpt: value}` passed to the curl_cffi session the object creates. |
 | `ip_family` | `None` | `"ipv4"` or `"ipv6"` restricts every connection of the session to that family (curl's IP resolve option in `curl_cffi` mode, a source-address adapter in `requests` mode). A pinned session never leaves the family, so the Wayback, FlareSolverr and proxy fallbacks are off, and the `wayback`, `flaresolverr` and `browserless` modes raise `ValueError`. In `curl_cffi` mode the connection is bound to the family's wildcard address (`CURLOPT_INTERFACE` `host!0.0.0.0` / `host!::`), so the kernel refuses a target of the other family however its literal is written (decimal, hex, short or mapped forms) and also for redirects; only `http` and `https` are accepted, redirects included. Redirects are followed by libcurl as for an unpinned session. One gap: libcurl cannot make an IPv6 socket v6-only, so on an `ipv6` pin a v4-mapped literal (`::ffff:a.b.c.d`) as a redirect target can reach IPv4; a mapped literal in the request URL itself is refused. In `requests` mode the adapter binds the same way and sets `IPV6_V6ONLY` on IPv6 sockets. |
-| `timeout` | `None` | Default `timeout` in seconds for `request()` and the method shortcuts. A per-request `timeout` wins, and `timeout=None` on a request disables it. `session.send(prepared)` and the Wayback and solver fetches do not use it. The `timeout` of a request, not this default, caps a FlareSolverr solve. In `curl_cffi` mode it caps the whole transfer. See [Timeouts](advanced.md#timeouts). |
+| `timeout` | `None` | Default `timeout` in seconds for `request()` and the method shortcuts. A per-request `timeout` wins, and `timeout=None` on a request disables it. `session.send(prepared)` and the Wayback and solver fetches do not use it. In `curl_cffi` mode it caps the whole transfer. See [Timeouts](advanced.md#timeouts). |
 | `secret_names` | `()` | More parameter, header and body field names that hold a credential. |
 | `masked_names` | `()` | More names that are masked in logs and errors, and change nothing else. See [Masked names](#masked-names). |
 | `masked_patterns` | `()` | Regular expressions. Each match is masked in logs and errors. See [Masked patterns](#masked-patterns). |

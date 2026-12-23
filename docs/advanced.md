@@ -137,18 +137,16 @@ shortcuts, such as `get()` and `post()`. It also applies to redirects.
   In `requests` mode it limits the connect step and each read, not the whole
   transfer.
 
-A FlareSolverr solve, in `flaresolverr` mode or for a blocked page:
+The `timeout=` of a request is for the direct request. A solve has its own limit:
+`flaresolverr_timeout_ms` or `<PREFIX>_FLARESOLVERR_TIMEOUT` for FlareSolverr,
+`browserless_timeout_ms` or `<PREFIX>_BROWSERLESS_TIMEOUT` for Browserless, both in milliseconds.
 
-- The budget is `flaresolverr_timeout_ms` (default 60000). Without a `timeout=` on the request,
-  the HTTP POST to the solver waits for the budget plus 30 seconds. The session default does not
-  change this.
-- The `timeout=` of a request caps the budget and the wait, also the two solves of a Fastly page together.
-  Of a `(connect, read)` pair the read value is the cap. It never extends the budget.
+The Wayback and solver fetches use their own timeouts, not the session
+default:
 
-The Wayback and Browserless fetches use their own timeouts, not the time limit of the request:
-
-- `browserless`: the budget is `browserless_timeout_ms` (default 60000). The HTTP POST to the
-  service waits for the budget plus 30 seconds. A non-GET request goes to the site directly
+- `flaresolverr` and `browserless`: the budget is `flaresolverr_timeout_ms` or
+  `browserless_timeout_ms` (default 60000). The HTTP POST to the service waits
+  for the budget plus 30 seconds. A non-GET request goes to the site directly
   and uses the session default.
 - `wayback`: archive.org calls use a 30-second timeout, or `wayback_timeout`. A
   lookup makes up to four calls, three forms of the address and the snapshot,

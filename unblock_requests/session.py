@@ -386,12 +386,11 @@ class CloudflareSession(_CurlFetch, requests.Session):
 
     # -- the fetch ways; curl_cffi is in _CurlFetch -----------------------
 
-    def _via_flaresolverr(self, url: str, proxy: str | None = None,
-                          timeout: Any = None) -> Response:
+    def _via_flaresolverr(self, url: str, proxy: str | None = None) -> Response:
         return flaresolverr.fetch(
             url, endpoint=self._fs_url() or "http://localhost:8191",
             timeout_ms=self._fs_timeout(), proxy=proxy,
-            jar=self.cookies, timeout=timeout)
+            jar=self.cookies)
 
     def _via_browserless(self, url: str) -> Response:
         # "networkidle2" never settles on ad/CF-heavy pages and 408s; default to
@@ -486,7 +485,6 @@ class CloudflareSession(_CurlFetch, requests.Session):
     def _dispatch(self, method: str, url: str, secret: bool, **kwargs) -> Response:
         if type(self.cookies) is RequestsCookieJar:  # one that the program assigned
             self.cookies.__class__ = SessionJar
-        own_limit = kwargs.get("timeout")  # caps a solve; the session default does not
         if self.timeout is not None:
             kwargs.setdefault("timeout", self.timeout)
         if self.proxy_secrets and self._proxy_on_429():
@@ -495,8 +493,6 @@ class CloudflareSession(_CurlFetch, requests.Session):
         full = _full_url(url, kwargs.get("params"))
         is_get = method.upper() == "GET"
         proxies = kwargs.get("proxies")
-        # only when there is one, so that an override without the argument still works
-        limit = {"timeout": own_limit} if own_limit is not None else {}
 
         if mode == "browserless" and is_get and self._proxy_for_either_scheme(full, proxies):
             # its /content call has no proxy field, so the browser would go direct
@@ -517,7 +513,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
         try:
             if mode == "flaresolverr" and is_get:
                 resp = self._via_flaresolverr(
-                    full, proxy=self._proxy_for_either_scheme(full, proxies), **limit)
+                    full, proxy=self._proxy_for_either_scheme(full, proxies))
             elif mode == "browserless" and is_get:
                 resp = self._via_browserless(full)
             elif mode == "curl_cffi":
@@ -543,7 +539,7 @@ class CloudflareSession(_CurlFetch, requests.Session):
                 if self._do_flaresolverr_fallback():
                     try:
                         solved = self._via_flaresolverr(
-                            full, proxy=self._proxy_for_either_scheme(full, proxies), **limit)
+                            full, proxy=self._proxy_for_either_scheme(full, proxies))
                         if not is_challenge(solved.text) and not is_blocked(solved.text):
                             resp.close()
                             return solved

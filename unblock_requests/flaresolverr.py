@@ -1,5 +1,4 @@
 """Fetch a page through a FlareSolverr solver."""
-import time
 from http.client import responses
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -34,28 +33,18 @@ def _flaresolverr_extract(data: dict) -> str:
 
 
 def fetch(url: str, *, endpoint: str, timeout_ms: int, proxy: str | None,
-          jar: Any, timeout: Any = None) -> Response:
-    """Solve *url* in the browser of the solver. The Fastly pass goes into *jar*.
-    *timeout* is the limit of the caller, in seconds or as ``(connect, read)``: it
-    caps the solves together, and never extends *timeout_ms*."""
+          jar: Any) -> Response:
+    """Solve *url* in the browser of the solver. The Fastly pass goes into *jar*."""
     endpoint = endpoint.rstrip("/")
     payload = {"cmd": "request.get", "url": url, "maxTimeout": timeout_ms}
     if proxy:
         # FlareSolverr drives the headless browser through this proxy — so a
         # rotated proxy (e.g. from anon_requests) reaches the solved request.
         payload["proxy"] = _solver_proxy(proxy)
-    connect, limit = timeout if isinstance(timeout, tuple) else (None, timeout)
-    deadline = time.monotonic() + limit if isinstance(limit, (int, float)) and limit > 0 else None
 
     def solve(**extra: Any) -> tuple[str, int, list[dict]]:
-        body, wait = {**payload, **extra}, timeout_ms / 1000 + 30
-        if deadline is not None:
-            left = max(deadline - time.monotonic(), 0.001)
-            body["maxTimeout"] = max(1, min(timeout_ms, int(left * 1000)))
-            wait = min(wait, left)
-            if connect is not None:
-                wait = (min(connect, wait), wait)
-        resp = requests.post(f"{endpoint}/v1", json=body, timeout=wait)
+        resp = requests.post(f"{endpoint}/v1", json={**payload, **extra},
+                             timeout=timeout_ms / 1000 + 30)
         resp.raise_for_status()
         data = resp.json()
         html = _flaresolverr_extract(data)

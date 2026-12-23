@@ -1,5 +1,5 @@
-"""A caller's time limit on a solve, a wrong transport variable, a program that
-replaces ``requests.Session``, and a deeply nested JSON reply."""
+"""A wrong transport variable, a program that replaces ``requests.Session``, and a
+deeply nested JSON reply."""
 import functools
 import json
 import logging
@@ -25,69 +25,26 @@ def reply(body: str, status: int = 200) -> requests.Response:
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
-    for name in ("TRANSPORT", "FLARESOLVERR_URL", "FLARESOLVERR_FALLBACK", "FLARESOLVERR_TIMEOUT",
+    for name in ("TRANSPORT", "FLARESOLVERR_URL", "FLARESOLVERR_FALLBACK",
                  "WAYBACK_FALLBACK", "PROXY_ON_429"):
         monkeypatch.delenv(f"UNBLOCK_REQUESTS_{name}", raising=False)
 
 
 @pytest.fixture
 def solver(monkeypatch):
-    """Records ``(maxTimeout, HTTP timeout)`` of each solve."""
+    """A solver that answers with ``page`` and records each address."""
     class Solver(list):
         page = "<html><body>page</body></html>"
 
     asked = Solver()
 
     def post(url, json, timeout):
-        asked.append((json["maxTimeout"], timeout))
+        asked.append(json["url"])
         return reply(dumps({"status": "ok", "solution": {"response": asked.page, "status": 200}}))
 
     dumps = json.dumps
     monkeypatch.setattr(requests, "post", post)
     return asked
-
-
-def in_solver_mode(**kwargs):
-    return CloudflareSession(mode="flaresolverr", flaresolverr_url="http://solver.test", **kwargs)
-
-
-@pytest.mark.parametrize("session_kwargs, request_kwargs, wait, http", [
-    ({}, {}, 60000, 90),
-    ({}, {"timeout": None}, 60000, 90),
-    ({}, {"timeout": 5}, 5000, 5),
-    ({"timeout": 5}, {}, 60000, 90),  # the session default is for direct requests
-    ({"timeout": 5}, {"timeout": 8}, 8000, 8),
-    ({}, {"timeout": (2, 7)}, 7000, (2, 7)),
-    ({}, {"timeout": 75}, 60000, 75),
-    ({}, {"timeout": 500}, 60000, 90),
-    ({"flaresolverr_timeout_ms": 3000}, {"timeout": 8}, 3000, 8),
-])
-def test_the_limit_of_the_caller_caps_a_solve(solver, session_kwargs, request_kwargs, wait, http):
-    in_solver_mode(**session_kwargs).get(URL, **request_kwargs)
-    (got_wait, got_http), = solver
-    assert wait - 100 <= got_wait <= wait
-    if isinstance(http, tuple):
-        assert got_http[0] == http[0] and http[1] - 0.1 <= got_http[1] <= http[1]
-    else:
-        flat = got_http[1] if isinstance(got_http, tuple) else got_http
-        assert http - 0.1 <= flat <= http
-
-
-def test_the_second_solve_of_a_fastly_page_has_the_time_that_is_left(solver, monkeypatch):
-    solver.page = "<html><head><title>Client Challenge</title></head><body></body></html>"
-    clock = iter([100.0, 100.0, 104.0])
-    monkeypatch.setattr("unblock_requests.flaresolverr.time.monotonic", lambda: next(clock))
-    with pytest.raises(RuntimeError):
-        in_solver_mode().get(URL, timeout=10)
-    assert [wait for wait, _ in solver] == [10000, 6000]
-
-
-def test_the_limit_caps_the_solve_of_a_blocked_page(solver, monkeypatch):
-    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send",
-                        lambda self, request, **kw: reply(CHALLENGE, 403))
-    CloudflareSession(mode="requests", flaresolverr_url="http://solver.test",
-                      flaresolverr_fallback=True).get(URL, timeout=4)
-    assert 3900 <= solver[0][0] <= 4000
 
 
 def test_a_wrong_transport_variable_warns_once_and_the_request_goes_out(monkeypatch, caplog):
@@ -229,4 +186,5 @@ assert type(_own_session()) is requests.sessions.Session
 
 def test_a_deeply_nested_json_reply_is_returned(solver):
     solver.page = f"<html><body><pre>{'[' * 200000}{']' * 200000}</pre></body></html>"
-    assert in_solver_mode().get(URL).text == solver.page
+    session = CloudflareSession(mode="flaresolverr", flaresolverr_url="http://solver.test")
+    assert session.get(URL).text == solver.page
