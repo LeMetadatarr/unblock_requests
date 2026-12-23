@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.0a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.0.0a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/0.4.6a1...1.0.0a1)
+
+**Breaking changes:**
+
+- feat!: remove the rotation of free proxies [\#48](https://github.com/LeMetadatarr/unblock_requests/pull/48) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.4.6a1](https://github.com/LeMetadatarr/unblock_requests/tree/0.4.6a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/0.4.5a1...0.4.6a1)
