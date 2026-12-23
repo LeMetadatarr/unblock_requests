@@ -70,9 +70,11 @@ class _CurlFetch:
     def _curl_session(self):
         if self._curl is None:
             from curl_cffi import requests as cffi  # type: ignore[import]
-            from curl_cffi.const import CurlIpResolve, CurlOpt  # type: ignore[import]
+            from curl_cffi.const import CurlOpt  # type: ignore[import]
             options = dict(self.curl_options or {})
             if self.ip_family:
+                # older releases do not have it, so only a pinned session asks
+                from curl_cffi.const import CurlIpResolve  # type: ignore[import]
                 v4 = self.ip_family == "ipv4"
                 # Name resolution is restricted by IPRESOLVE; the local bind makes
                 # the kernel refuse any connection of the other family, whatever
@@ -138,7 +140,9 @@ class _CurlFetch:
         secure and expiry rules."""
         from curl_cffi.requests import Cookies  # type: ignore[import]
         curl = self._curl_session()
-        curl.cookies = jar = self.cookies  # the same jar, not a copy
+        # the same jar, not a copy. Releases before 0.8 have no setter that wraps
+        # a CookieJar, so the jar goes into their Cookies object
+        curl.cookies.jar = jar = self.cookies
         before = {(c.domain, c.path, c.name) for c in jar}
         sent = {(c.name, c.value) for c in jar if not c.domain}
         sent.update((c.name, c.value) for c in Cookies(kwargs.get("cookies")).jar)

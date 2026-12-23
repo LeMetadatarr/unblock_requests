@@ -2,6 +2,7 @@
 import io
 import os
 from http.cookiejar import CookieJar
+from importlib import metadata
 from typing import Any, Iterable
 
 import requests
@@ -23,6 +24,16 @@ _WAYBACK_AVAILABLE_API = "http://archive.org/wayback/available"
 _VALID_MODES = {"requests", "curl_cffi", "wayback", "flaresolverr", "browserless"}
 
 _DIRECT_MODES = {"requests", "curl_cffi"}
+
+
+def _warn_fallback(error: ImportError) -> None:
+    """Warn when an installed ``curl_cffi`` cannot be used."""
+    try:
+        version = metadata.version("curl_cffi")
+    except metadata.PackageNotFoundError:
+        return  # not installed: requests is the expected way
+    LOG.warning("curl_cffi %s cannot be used (%s): the request goes out with requests, "
+                "without the browser fingerprint", version, error)
 
 
 def _truthy(value: str | None) -> bool:
@@ -383,7 +394,8 @@ class CloudflareSession(_CurlFetch, requests.Session):
             elif mode == "curl_cffi":
                 try:
                     resp = self._via_curl(method, url, **kwargs)
-                except ImportError:
+                except ImportError as error:
+                    _warn_fallback(error)
                     resp = super().request(method, url, **kwargs)  # curl_cffi absent
             else:
                 resp = super().request(method, url, **kwargs)
