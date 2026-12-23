@@ -5,11 +5,9 @@ direct. The expected route is checked against a plain ``requests.Session``.
 """
 import json
 import os
-import sys
 import threading
 import time
 import traceback
-import types
 from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -372,24 +370,20 @@ def test_browserless_without_a_proxy_works(net):
     assert session.get("http://site.invalid/", timeout=5).text == "ok"
 
 
-# -- rate limit ---------------------------------------------------------------
+# -- rotation on 429 ----------------------------------------------------------
 
-@pytest.mark.parametrize("mode", MODES)
-def test_a_429_is_not_retried_through_other_proxies(net, monkeypatch, mode):
-    class Rotating(requests.Session):
-        def __init__(self, **kwargs):
-            super().__init__()
-
-        def request(self, method, url, **kwargs):
-            pytest.fail("the request was sent through another proxy")
-
-    monkeypatch.setitem(sys.modules, "anon_requests", types.SimpleNamespace(
-        ProxyType=types.SimpleNamespace(SOCKS5=5), RotatingProxySession=Rotating))
+@pytest.mark.parametrize("proxied", [True, False])
+def test_rotation_never_replaces_the_callers_proxy(net, monkeypatch, proxied):
+    rotated = []
+    session = CloudflareSession(mode="requests")
+    monkeypatch.setattr(session, "_via_proxies", lambda *a, **k: rotated.append(a))
     monkeypatch.setenv("UNBLOCK_REQUESTS_PROXY_ON_429", "1")
-    net["origin"].routes["/x"] = (429, {}, "slow down")
-    reply = CloudflareSession(mode=mode).get(f"{net['origin'].url}/x", timeout=5)
-    assert (reply.status_code, reply.text) == (429, "slow down")
-    assert len(net["origin"].hits) == 1
+    for name in ("origin", "p"):
+        net[name].routes["/x"] = (429, {}, "")
+    if proxied:
+        session.proxies = {"http": net["p"].url}
+    assert session.get(f"{net['origin'].url}/x", timeout=5).status_code == 429
+    assert bool(rotated) is not proxied
 
 
 # -- session timeout ----------------------------------------------------------
@@ -480,13 +474,13 @@ def _source(name, session, proxy, monkeypatch):
 SOURCES = ["session", "session-other-scheme", "session-all", "session-host", "request",
            "environment", "curl_options"]
 PATHS = ["requests", "curl_cffi", "requests-redirect", "curl_cffi-redirect", "send", "wayback",
-         "wayback-fallback", "flaresolverr", "flaresolverr-fallback", "browserless"]
+         "wayback-fallback", "flaresolverr", "flaresolverr-fallback", "browserless", "rotation"]
 
 
 def _cell(path, source):
     # requests gives an http URL no proxy that is set for https only
     other_only = source == "session-other-scheme" and path.split("-")[0] in (
-        "requests", "curl_cffi", "send")
+        "requests", "curl_cffi", "send", "rotation")
     # a prepared request has no per-request proxies of request()
     return not other_only and not (path == "send" and source == "request")
 
@@ -515,6 +509,12 @@ def test_no_path_connects_directly(net, servers, monkeypatch, path, source):
     elif path.startswith("wayback"):
         session = CloudflareSession(mode="curl_cffi" if path.endswith("fallback") else "wayback",
                                     wayback_fallback=True)
+    elif path == "rotation":
+        session = CloudflareSession(mode="requests")
+        monkeypatch.setenv("UNBLOCK_REQUESTS_PROXY_ON_429", "1")
+        monkeypatch.setattr(session, "_via_proxies",
+                            lambda *a, **k: pytest.fail("the proxy was replaced"))
+        proxy.routes["/x"] = (429, {}, "")
     else:
         session = CloudflareSession(mode=path.split("-")[0] if path != "send" else "curl_cffi")
     kwargs = _source(source, session, proxy.url, monkeypatch)
