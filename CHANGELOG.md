@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.3a1](https://github.com/LeMetadatarr/unblock_requests/tree/1.3.3a1) (2026-12-24)
+
+[Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.3.2a2...1.3.3a1)
+
+**Merged pull requests:**
+
+- fix: refuse a method other than GET and HEAD in wayback mode [\#88](https://github.com/LeMetadatarr/unblock_requests/pull/88) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.3.2a2](https://github.com/LeMetadatarr/unblock_requests/tree/1.3.2a2) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/unblock_requests/compare/1.3.2a1...1.3.2a2)
