@@ -505,6 +505,9 @@ class CloudflareSession(_CurlFetch, requests.Session):
                 "trust_env=False or proxies)")
 
         if mode == "wayback":
+            if not (is_get or method.upper() == "HEAD"):
+                raise RuntimeError(f"wayback mode sends only GET and HEAD, not {method.upper()}: "
+                                   "the archive cannot take it, and the live site is not asked")
             if secret:
                 raise RuntimeError("the request carries a credential, so it is not "
                                    "sent to the Wayback Machine")

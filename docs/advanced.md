@@ -107,7 +107,8 @@ except RuntimeError as error:
 
 The reply to another method is not checked. The check exists to start the fallbacks, and
 they are for a GET only: the solver and the archive cannot send another method. Such a
-reply comes back as it is, also when it is a block page.
+reply comes back as it is, also when it is a block page. In `wayback` mode, a method
+other than GET or HEAD raises `RuntimeError`, and no request goes out.
 
 Pre-check the body yourself if you need finer control:
 
