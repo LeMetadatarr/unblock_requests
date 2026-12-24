@@ -109,6 +109,8 @@ The reply to another method is not checked. The check exists to start the fallba
 they are for a GET only: the solver and the archive cannot send another method. Such a
 reply comes back as it is, also when it is a block page. In `wayback` mode, a method
 other than GET or HEAD raises `RuntimeError`, and no request goes out.
+`session.send(prepared)` does not use the mode. It is `requests` itself, so a prepared
+request goes to the site, also a POST.
 
 Pre-check the body yourself if you need finer control:
 
@@ -130,7 +132,8 @@ real object with real `.text`, `.content`, `.json()`, and
 - Redirects and history are not populated. FlareSolverr followed them in
   browser, and the archive is a single capture.
 - Cookies are not kept from these fetches, except the Fastly pass `_fs_ch_*` that
-  `flaresolverr` gets (see [Transports](transports.md#fastly-challenges)).
+  a solve gets, in `flaresolverr` mode or with `flaresolverr_fallback` (see
+  [Transports](transports.md#fastly-challenges)).
 
 The `requests` mode is native and has none of these caveats.
 
@@ -163,9 +166,9 @@ default:
 
 - `flaresolverr` and `browserless`: the budget is `flaresolverr_timeout_ms` or
   `browserless_timeout_ms` (default 60000). The HTTP POST to the service waits
-  for the budget plus 30 seconds. A Fastly challenge page takes two solves in `flaresolverr`, so it
-  can take up to twice the budget. A non-GET request goes to the site directly
-  and uses the session default.
+  for the budget plus 30 seconds. A Fastly challenge page takes two solves, in
+  `flaresolverr` mode and with `flaresolverr_fallback`, so it can take up to twice the
+  budget. A non-GET request goes to the site directly and uses the session default.
 - `wayback`: archive.org calls use a 30-second timeout, or `wayback_timeout`. A
   lookup makes up to four calls, three forms of the address and the snapshot,
   and one more after a failed https call. With the default it can therefore take
