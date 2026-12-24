@@ -120,6 +120,8 @@ This mode fetches the latest snapshot's raw bytes from archive.org, which is
 not Cloudflare-gated. You get the page as the site served it at capture time.
 The mode takes GET and HEAD only, and a HEAD gets the same reply as a GET. Another
 method raises `RuntimeError`, and no request goes to the archive or to the site.
+`session.send(prepared)` does not use the mode. It is `requests` itself, so a
+prepared request goes to the site, also a POST.
 Trade-offs: a snapshot can be weeks or months old, and obscure pages may not
 be archived at all. A GET with no capture raises `RuntimeError`. Use this mode
 for read-only or catalogue data, demos, CI, or sites you cannot otherwise
