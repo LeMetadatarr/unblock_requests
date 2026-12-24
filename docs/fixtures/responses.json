@@ -1,0 +1,31 @@
+[
+ {
+  "url": "https://example.com",
+  "query": null,
+  "status": 200,
+  "body": "<html><title>Example Domain</title></html>"
+ },
+ {
+  "url": "https://archive.org/wayback/available",
+  "query": {
+   "url": "https://example.com"
+  },
+  "status": 200,
+  "body": {
+   "archived_snapshots": {
+    "closest": {
+     "available": true,
+     "status": "200",
+     "timestamp": "20200101000000",
+     "url": "http://web.archive.org/web/20200101000000/https://example.com/"
+    }
+   }
+  }
+ },
+ {
+  "url": "https://web.archive.org/web/20200101000000id_/https://example.com/",
+  "query": null,
+  "status": 200,
+  "body": "<html><title>Example Domain</title></html>"
+ }
+]

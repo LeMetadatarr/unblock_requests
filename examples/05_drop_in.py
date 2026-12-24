@@ -2,6 +2,8 @@
 
 Any code or library typed against ``requests.Session`` accepts it unchanged.
 
+Sends a question to archive.org for example.com, then one GET for the copy.
+
 Run::
 
     python examples/05_drop_in.py
@@ -26,7 +28,7 @@ def main() -> None:
     s.headers.update({"Referer": "https://example.com"})
     s.params = {}
 
-    n = third_party_scraper(s, "https://www.progarchives.com/artist.asp?id=1")
+    n = third_party_scraper(s, "https://example.com")
     print("third-party code got", n, "bytes via the cloudflare-aware session")
 
 

@@ -22,17 +22,15 @@ keeps working unchanged::
     assert isinstance(s, requests.Session)                        # True
 
 Modes (``mode=`` kwarg, or the ``<PREFIX>_TRANSPORT`` env var):
-``"requests"`` / ``"curl_cffi"`` / ``"wayback"`` / ``"flaresolverr"``.
-Explicit kwargs always win over the environment. Setting ``flaresolverr_url``
-(kwarg or ``<PREFIX>_FLARESOLVERR_URL``) selects FlareSolverr automatically.
+``"requests"`` / ``"curl_cffi"`` / ``"wayback"`` / ``"flaresolverr"`` /
+``"browserless"``. Explicit kwargs always win over the environment. Setting
+``flaresolverr_url`` (kwarg or ``<PREFIX>_FLARESOLVERR_URL``) selects
+FlareSolverr automatically.
 """
-from unblock_requests.session import (
-    CloudflareSession,
-    is_challenge,
-    wayback_html,
-    wayback_raw_url,
-)
+from unblock_requests.detection import is_blocked, is_challenge
+from unblock_requests.session import CloudflareSession
 from unblock_requests.version import __version__
+from unblock_requests.wayback import wayback_html, wayback_raw_url
 
 # Convenience alias — read as "a Session, but cloudflare-aware".
 Session = CloudflareSession
@@ -40,8 +38,9 @@ Session = CloudflareSession
 __all__ = [
     "CloudflareSession",
     "Session",
+    "__version__",
+    "is_blocked",
     "is_challenge",
     "wayback_html",
     "wayback_raw_url",
-    "__version__",
 ]
