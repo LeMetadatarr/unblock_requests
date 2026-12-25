@@ -41,6 +41,10 @@ inherited: `.headers`, `.params`, `.cookies`, `.mount`,
 `.get/.post/.head/.put/.patch/.delete`, and context-manager use. `request()`
 chooses the mode; `send()` and `close()` are extended.
 
+`session.send(prepared)` uses no mode. It is `requests` itself, with the proxy of
+`curl_options` when there is one. A prepared request goes to the site with any
+method, also in `wayback` mode.
+
 | Kwarg | Default | Meaning |
 |---|---|---|
 | `mode` | `None` | `"requests"` / `"curl_cffi"` / `"wayback"` / `"flaresolverr"` / `"browserless"`. `None` resolves from env, then auto. |
